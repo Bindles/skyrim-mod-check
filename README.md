@@ -85,7 +85,7 @@ The only files it can write are:
 - `%LOCALAPPDATA%\SkyrimModCheck\settings.ini` — only when you click **Save** in the Folders dialog;
 - the report text file — only when you click **Save report** and choose where to save it.
 
-The app was tested against a real 32-save Skyrim Special Edition install. Hashes, sizes, and modification times of its plugins, saves, `Plugins.txt`, `ContentCatalog.txt`, and top-level `Data` files were recorded before testing and compared afterwards: they were identical.
+The app was tested against a real 32-save Skyrim Special Edition install. Hashes of its plugins, saves, `Plugins.txt`, and `ContentCatalog.txt`, plus sizes and modification times of every top-level `Data` file, were recorded before testing and compared afterwards: they were identical.
 
 ## Limits
 
