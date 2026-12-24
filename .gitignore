@@ -1,0 +1,12 @@
+# Local editor and agent metadata
+.freebuff/
+.vs/
+*.user
+*.suo
+
+# Build and test leftovers
+SkyrimModCheckCoreTest.exe
+build-core.cmd
+tools/*.exe
+Thumbs.db
+desktop.ini
