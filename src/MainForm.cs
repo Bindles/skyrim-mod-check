@@ -18,10 +18,13 @@ namespace SkyrimModCheck
 
         private HeaderPanel _header;
         private CommandBar _commandBar;
+        private BufferedPanel _contentHost;
         private BufferedPanel _body;
+        private ChatPanel _chatPanel;
         private RoundedButton _checkBtn;
         private RoundedButton _foldersBtn;
         private RoundedButton _reportBtn;
+        private RoundedButton _buffyBtn;
         private Label _lastChecked;
         private readonly List<CardBase> _cards = new List<CardBase>();
 
@@ -130,6 +133,14 @@ namespace SkyrimModCheck
             _reportBtn.Enabled = false;
             _reportBtn.Click += OnReportClick;
 
+            _buffyBtn = new RoundedButton();
+            _buffyBtn.Kind = ButtonKind.Secondary;
+            _buffyBtn.Text = "Buffy chat";
+            _buffyBtn.Font = Theme.ButtonSecondary;
+            _buffyBtn.BackColor = Theme.CommandBg;
+            _buffyBtn.Enabled = false;
+            _buffyBtn.Click += OnBuffyClick;
+
             _lastChecked = new Label();
             _lastChecked.AutoSize = false;
             _lastChecked.BackColor = Theme.CommandBg;
@@ -141,8 +152,13 @@ namespace SkyrimModCheck
             _commandBar.Controls.Add(_checkBtn);
             _commandBar.Controls.Add(_foldersBtn);
             _commandBar.Controls.Add(_reportBtn);
+            _commandBar.Controls.Add(_buffyBtn);
             _commandBar.Controls.Add(_lastChecked);
             _commandBar.Resize += delegate { LayoutCommandBar(); };
+
+            _contentHost = new BufferedPanel();
+            _contentHost.Dock = DockStyle.Fill;
+            _contentHost.BackColor = Theme.Bg;
 
             _body = new BufferedPanel();
             _body.Dock = DockStyle.Fill;
@@ -150,7 +166,13 @@ namespace SkyrimModCheck
             _body.BackColor = Theme.Bg;
             _body.Resize += delegate { LayoutCards(true); };
 
-            Controls.Add(_body);
+            _chatPanel = new ChatPanel();
+            _chatPanel.CloseRequested += delegate { CloseChat(); };
+            _chatPanel.ResultUpdated += OnChatResultUpdated;
+
+            _contentHost.Controls.Add(_body);
+            _contentHost.Controls.Add(_chatPanel);
+            Controls.Add(_contentHost);
             Controls.Add(_commandBar);
             Controls.Add(_header);
 
@@ -163,16 +185,60 @@ namespace SkyrimModCheck
             _checkBtn.SetBounds(28, 14, 214, 48);
             _foldersBtn.SetBounds(254, 16, 112, 44);
             _reportBtn.SetBounds(376, 16, 128, 44);
-            int lw = 300;
-            int x = Math.Max(518, _commandBar.Width - 28 - lw);
+            _buffyBtn.SetBounds(514, 16, 126, 44);
+            int lw = 290;
+            int x = Math.Max(654, _commandBar.Width - 28 - lw);
             int w = Math.Max(100, _commandBar.Width - 28 - x);
             _lastChecked.SetBounds(x, 16, w, 44);
         }
 
         private void AddCard(CardBase card)
         {
+            card.FixRequested += OnFixRequested;
             _cards.Add(card);
             _body.Controls.Add(card);
+        }
+
+        private void OnFixRequested(object sender, ProblemEventArgs e)
+        {
+            if (e == null || e.Problem == null) return;
+            OpenChat(e.Problem);
+        }
+
+        private void OnBuffyClick(object sender, EventArgs e)
+        {
+            if (_result == null || _busy) return;
+            if (_chatPanel.Visible) return;
+            OpenChat(null);
+        }
+
+        private void OpenChat(Problem problem)
+        {
+            if (_result == null) return;
+            _body.Visible = false;
+            _chatPanel.Visible = true;
+            _chatPanel.BringToFront();
+            _chatPanel.Start(_paths.Clone(), _result, problem);
+        }
+
+        private void CloseChat()
+        {
+            _chatPanel.Visible = false;
+            _body.Visible = true;
+            _body.BringToFront();
+            _body.AutoScrollPosition = new Point(0, 0);
+            LayoutCards(false);
+            _body.Invalidate(true);
+        }
+
+        private void OnChatResultUpdated(object sender, ChatResultEventArgs e)
+        {
+            if (e == null || e.Result == null) return;
+            _result = e.Result;
+            _lastChecked.Text = "Last checked " + Util.FormatTime(_result.CheckedAt);
+            _reportBtn.Enabled = true;
+            _buffyBtn.Enabled = true;
+            RebuildCards();
         }
 
         private void RebuildCards()
@@ -251,6 +317,7 @@ namespace SkyrimModCheck
             _checkBtn.Enabled = false;
             _foldersBtn.Enabled = false;
             _reportBtn.Enabled = false;
+            _buffyBtn.Enabled = false;
             _lastChecked.Text = "";
         }
 
@@ -260,6 +327,7 @@ namespace SkyrimModCheck
             _checkBtn.Enabled = true;
             _foldersBtn.Enabled = true;
             _reportBtn.Enabled = _result != null;
+            _buffyBtn.Enabled = _result != null;
             _lastChecked.Text = _result == null ? "" : "Last checked " + Util.FormatTime(_result.CheckedAt);
         }
 
@@ -276,7 +344,7 @@ namespace SkyrimModCheck
             try
             {
                 AppPaths copy = _paths.Clone();
-                res = await Task.Run(delegate { return Checker.Run(copy); });
+                res = await Task.Run(delegate { return Checker.Run(copy, FixEngine.LoadSkipped()); });
             }
             catch (Exception ex)
             {
@@ -355,6 +423,14 @@ namespace SkyrimModCheck
             if (Form.ActiveForm != this) return false;
             try
             {
+                if (_chatPanel != null && _chatPanel.Visible)
+                {
+                    Rectangle chatRect = _chatPanel.RectangleToScreen(_chatPanel.ClientRectangle);
+                    if (!chatRect.Contains(Cursor.Position)) return false;
+                    int wheelDelta = (short)(((long)m.WParam >> 16) & 0xFFFF);
+                    _chatPanel.HandleWheel(wheelDelta);
+                    return true;
+                }
                 Rectangle screenRect = _body.RectangleToScreen(_body.ClientRectangle);
                 if (!screenRect.Contains(Cursor.Position)) return false;
                 int delta = (short)(((long)m.WParam >> 16) & 0xFFFF);
@@ -383,10 +459,46 @@ namespace SkyrimModCheck
             _result = null;
             SetCheckingState();
             RebuildCards();
-            _result = Checker.Run(_paths.Clone());
+            _result = Checker.Run(_paths.Clone(), FixEngine.LoadSkipped());
             _busy = false;
             SetReadyState();
             RebuildCards();
+            Application.DoEvents();
+        }
+
+        public void OpenChatForRender(int problemNumber)
+        {
+            if (_result == null) return;
+            Problem target = null;
+            foreach (Problem p in _result.Problems)
+            {
+                if (p.Number == problemNumber) { target = p; break; }
+            }
+            if (target == null && problemNumber > 0 && _result.Problems.Count >= problemNumber)
+            {
+                target = _result.Problems[problemNumber - 1];
+            }
+            OpenChat(target);
+            Application.DoEvents();
+        }
+
+        public void OpenBuffyForRender()
+        {
+            OpenChat(null);
+            Application.DoEvents();
+        }
+
+        public void AnswerChatForRender(string optionId)
+        {
+            if (_chatPanel == null || !_chatPanel.Visible) return;
+            _chatPanel.DebugChoose(optionId);
+            Application.DoEvents();
+        }
+
+        public void TypeChatForRender(string text)
+        {
+            if (_chatPanel == null || !_chatPanel.Visible) return;
+            _chatPanel.DebugType(text);
             Application.DoEvents();
         }
 

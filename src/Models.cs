@@ -11,8 +11,61 @@ namespace SkyrimModCheck
         Note = 2
     }
 
+    public class BuffyTask
+    {
+        public string Kind { get; set; }
+        public string ModName { get; set; }
+        public string PluginName { get; set; }
+        public string DependentPlugin { get; set; }
+        public string SaveFile { get; set; }
+        public string SaveName { get; set; }
+        public string AltSaveFile { get; set; }
+        public string AltSaveName { get; set; }
+        public string AnchorSaveFile { get; set; }
+        public string AnchorSaveName { get; set; }
+        public string Risk { get; set; }
+        public string NextStep { get; set; }
+        public string AltLabel { get; set; }
+        public string AltKind { get; set; }
+        public string AltRisk { get; set; }
+        public string AltNextStep { get; set; }
+        public string PrimaryLabel { get; set; }
+        public string Explanation { get; set; }
+        public string Proposal { get; set; }
+        public List<string> Saves { get; set; }
+        public List<string> Plugins { get; set; }
+        public List<string> Files { get; set; }
+
+        public BuffyTask()
+        {
+            Kind = "manual";
+            ModName = "";
+            PluginName = "";
+            DependentPlugin = "";
+            SaveFile = "";
+            SaveName = "";
+            AltSaveFile = "";
+            AltSaveName = "";
+            AnchorSaveFile = "";
+            AnchorSaveName = "";
+            Risk = "";
+            NextStep = "";
+            AltLabel = "";
+            AltKind = "";
+            AltRisk = "";
+            AltNextStep = "";
+            PrimaryLabel = "";
+            Explanation = "";
+            Proposal = "";
+            Saves = new List<string>();
+            Plugins = new List<string>();
+            Files = new List<string>();
+        }
+    }
+
     public class Problem
     {
+        public int Number { get; set; }
         public Severity Severity { get; set; }
         public string Section { get; set; }
         public string Tag { get; set; }
@@ -20,6 +73,12 @@ namespace SkyrimModCheck
         public string Detail { get; set; }
         public string Fix { get; set; }
         public bool WarnPluginRemoval { get; set; }
+        public BuffyTask Task { get; set; }
+
+        public Problem()
+        {
+            Task = new BuffyTask();
+        }
     }
 
     public class AppPaths
@@ -159,6 +218,8 @@ namespace SkyrimModCheck
         public string StatusKind { get; set; }
         public string StatusLabel { get; set; }
         public string StatusNote { get; set; }
+        public bool IsSkipped { get; set; }
+        public string SkipNote { get; set; }
 
         public SaveInfo()
         {
@@ -172,6 +233,8 @@ namespace SkyrimModCheck
             StatusLabel = "OK";
             StatusNote = "";
             ReadError = "";
+            IsSkipped = false;
+            SkipNote = "";
         }
 
         public string DisplayName
@@ -192,6 +255,7 @@ namespace SkyrimModCheck
         {
             get
             {
+                if (IsSkipped) return false;
                 return !HeaderRead || !PluginsRead || NeedsRemovedPlugins || LikelyBad || (TopOrderSave && !CommonOrderMatches);
             }
         }
@@ -310,6 +374,7 @@ namespace SkyrimModCheck
         public int DataFileCount { get; set; }
         public int PartialModFileCount { get; set; }
         public int TempSaveCount { get; set; }
+        public List<string> TempSaveFiles { get; set; }
         public string TopChangedSummary { get; set; }
 
         public CheckResult()
@@ -325,6 +390,7 @@ namespace SkyrimModCheck
             Catalog = new CatalogStats();
             PartialCatalogEntries = new List<CatalogEntry>();
             LeftoverCatalogFiles = new List<string>();
+            TempSaveFiles = new List<string>();
             PluginRemovalWarning = "";
             TopChangedSummary = "";
         }

@@ -242,9 +242,9 @@ namespace SkyrimModCheck
             Draw.BrandShield(g, 28f, 19f, 44f, true);
 
             Draw.Single(g, "Skyrim Mod Check", Theme.HeaderTitle, Color.White, new Rectangle(86, 12, 520, 36), Draw.SingleLeftNoEllipsis);
-            Draw.Single(g, "Read-only stability checker for Skyrim Special Edition", Theme.HeaderSub, Color.FromArgb(186, 200, 214), new Rectangle(88, 49, 560, 20), Draw.SingleLeftNoEllipsis);
+            Draw.Single(g, "Mod checker for Skyrim Special Edition  \u2022  Buffy fixes with your yes", Theme.HeaderSub, Color.FromArgb(186, 200, 214), new Rectangle(88, 49, 600, 20), Draw.SingleLeftNoEllipsis);
 
-            string pillText = "READ ONLY  \u2022  Your files are never changed";
+            string pillText = "FIXES NEED YOUR YES  \u2022  BACKUP FIRST";
             int tw = Draw.MeasureSingle(pillText, Theme.HeaderPill);
             int pw = tw + 42;
             int ph = 28;
@@ -303,9 +303,21 @@ namespace SkyrimModCheck
         }
     }
 
+    public class ProblemEventArgs : EventArgs
+    {
+        public Problem Problem { get; set; }
+    }
+
     public abstract class CardBase : Control
     {
         public const int Pad = 24;
+        private struct FixHit
+        {
+            public Problem Problem;
+            public Rectangle Rect;
+        }
+        private readonly List<FixHit> _fixHits = new List<FixHit>();
+        public event EventHandler<ProblemEventArgs> FixRequested;
 
         protected CardBase()
         {
@@ -328,6 +340,63 @@ namespace SkyrimModCheck
         }
 
         protected abstract void PaintCard(Graphics g, int width);
+
+        protected void ClearFixHits()
+        {
+            _fixHits.Clear();
+        }
+
+        protected void AddFixHit(Problem p, Rectangle rect)
+        {
+            FixHit h = new FixHit();
+            h.Problem = p;
+            h.Rect = rect;
+            _fixHits.Add(h);
+        }
+
+        private Problem FixAt(Point pt)
+        {
+            for (int i = _fixHits.Count - 1; i >= 0; i--)
+            {
+                if (_fixHits[i].Rect.Contains(pt)) return _fixHits[i].Problem;
+            }
+            return null;
+        }
+
+        protected virtual bool HandleCardClick(Point pt)
+        {
+            return false;
+        }
+
+        protected virtual bool IsInteractiveAt(Point pt)
+        {
+            return false;
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (e.Button != MouseButtons.Left) return;
+            if (HandleCardClick(e.Location)) return;
+            Problem p = FixAt(e.Location);
+            if (p != null)
+            {
+                EventHandler<ProblemEventArgs> h = FixRequested;
+                if (h != null)
+                {
+                    ProblemEventArgs args = new ProblemEventArgs();
+                    args.Problem = p;
+                    h(this, args);
+                }
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            bool hand = IsInteractiveAt(e.Location) || FixAt(e.Location) != null;
+            Cursor = hand ? Cursors.Hand : Cursors.Default;
+        }
 
         protected void PaintCardHeader(Graphics g, int width, string number, string title, string subtitle, string pillText, string pillKind)
         {
@@ -407,16 +476,34 @@ namespace SkyrimModCheck
             }
         }
 
+        public const int FixButtonHeight = 28;
+
+        public static int FixButtonWidth
+        {
+            get { return Draw.MeasureSingle("Fix with Buffy", Theme.FixButton) + 42; }
+        }
+
+        public static Rectangle DrawFixButton(Graphics g, int x, int y)
+        {
+            int w = FixButtonWidth;
+            Rectangle r = new Rectangle(x, y, w, FixButtonHeight);
+            Theme.FillRound(g, r, 10, Theme.GoldSoft);
+            Theme.StrokeRound(g, new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), 10, Color.FromArgb(222, 190, 124), 1f);
+            Draw.BrandShield(g, x + 9f, y + 7f, 14f, false);
+            Draw.Single(g, "Fix with Buffy", Theme.FixButton, Theme.GoldDark, new Rectangle(x + 28, y, w - 34, FixButtonHeight), Draw.SingleLeftNoEllipsis);
+            return r;
+        }
+
         public static int MeasureBlock(Problem p, int width)
         {
             int textW = width - 36;
             int titleH = Draw.Measure(p.Title, Theme.ProblemTitle, textW);
             int detailH = Draw.Measure(p.Detail, Theme.ProblemSmall, textW);
             int fixH = Draw.Measure("Fix: " + p.Fix, Theme.ProblemBody, textW);
-            return Math.Max(24, titleH) + 3 + detailH + 4 + fixH;
+            return Math.Max(24, titleH) + 3 + detailH + 4 + fixH + 8 + FixButtonHeight + 2;
         }
 
-        public static int DrawBlock(Graphics g, Problem p, int x, int y, int width)
+        public static int DrawBlock(Graphics g, Problem p, int x, int y, int width, Action<Problem, Rectangle> onFix)
         {
             int textX = x + 36;
             int textW = width - 36;
@@ -436,7 +523,10 @@ namespace SkyrimModCheck
             string fix = "Fix: " + p.Fix;
             int fh = Draw.Measure(fix, Theme.ProblemBody, textW);
             Draw.Text(g, fix, Theme.ProblemBody, Theme.TextSoft, textX, cy, textW, fh + 2);
-            cy += fh;
+            cy += fh + 8;
+            Rectangle br = DrawFixButton(g, textX, cy);
+            if (onFix != null) onFix(p, br);
+            cy += FixButtonHeight + 2;
             return cy - y;
         }
 
@@ -451,11 +541,11 @@ namespace SkyrimModCheck
             return total;
         }
 
-        public static int DrawBlocks(Graphics g, List<Problem> problems, int x, int y, int width, int gap)
+        public static int DrawBlocks(Graphics g, List<Problem> problems, int x, int y, int width, int gap, Action<Problem, Rectangle> onFix)
         {
             for (int i = 0; i < problems.Count; i++)
             {
-                int h = DrawBlock(g, problems[i], x, y, width);
+                int h = DrawBlock(g, problems[i], x, y, width, onFix);
                 y += h;
                 if (i < problems.Count - 1) y += gap;
             }

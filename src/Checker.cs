@@ -57,11 +57,18 @@ namespace SkyrimModCheck
             public TimeSpan Diff;
             public bool ChangedBefore;
             public bool OrderMismatch;
+            public CatalogEntry Entry;
         }
 
         public static CheckResult Run(AppPaths paths)
         {
+            return Run(paths, null);
+        }
+
+        public static CheckResult Run(AppPaths paths, Dictionary<string, string> skippedSaves)
+        {
             CheckResult r = new CheckResult();
+            r.ProblemCount = 0;
             r.CheckedAt = DateTime.Now;
             r.Paths = paths;
 
@@ -108,13 +115,13 @@ namespace SkyrimModCheck
             }
             r.Saves = saves;
 
-            AnalyzeSaves(r, dataTop, catalogEntries, catalogByFile);
+            AnalyzeSaves(r, dataTop, catalogEntries, catalogByFile, skippedSaves);
             CheckModFiles(r, paths, dataTop);
             FinalizeResult(r);
             return r;
         }
 
-        private static void AddProblem(CheckResult r, Severity severity, string section, string tag, string title, string detail, string fix)
+        private static Problem AddProblem(CheckResult r, Severity severity, string section, string tag, string title, string detail, string fix)
         {
             Problem p = new Problem();
             p.Severity = severity;
@@ -124,12 +131,30 @@ namespace SkyrimModCheck
             p.Detail = detail ?? "";
             p.Fix = fix ?? "";
             r.Problems.Add(p);
+            return p;
+        }
+
+        private static BuffyTask NewTask(string kind)
+        {
+            BuffyTask t = new BuffyTask();
+            t.Kind = kind;
+            return t;
+        }
+
+        public static string ShortModName(string title)
+        {
+            if (string.IsNullOrEmpty(title)) return "";
+            string s = title.Trim();
+            int i = s.IndexOf(" (");
+            if (i > 0) s = s.Substring(0, i).Trim();
+            return s;
         }
 
         private static void FinalizeResult(CheckResult r)
         {
             r.ProblemCount = r.Problems.Count;
             r.Pass = r.ProblemCount == 0;
+            for (int i = 0; i < r.Problems.Count; i++) r.Problems[i].Number = i + 1;
             if (r.Pass)
             {
                 r.Headline = "PASS";
@@ -138,7 +163,7 @@ namespace SkyrimModCheck
             else
             {
                 r.Headline = r.ProblemCount + " " + Util.Plural(r.ProblemCount, "problem") + " found";
-                r.Subheadline = "Do these small fixes first. Nothing on your PC has been changed.";
+                r.Subheadline = "Buffy can fix these with you. Nothing changes until you click Yes.";
             }
         }
 
@@ -331,10 +356,18 @@ namespace SkyrimModCheck
                             if (mi >= pi)
                             {
                                 seenMasterProblems.Add(pairKey);
-                                AddProblem(r, Severity.Critical, "plugins", "MASTER ORDER",
+                                Problem p = AddProblem(r, Severity.Critical, "plugins", "MASTER ORDER",
                                     master + " loads after " + row.Name,
                                     row.Name + " needs " + master + " to load first, but Plugins.txt puts " + master + " below " + row.Name + ".",
                                     "In Creations, move " + master + " above " + row.Name + ". Then click Check my mods again.");
+                                BuffyTask t = NewTask("master_order");
+                                t.PluginName = master;
+                                t.DependentPlugin = row.Name;
+                                t.ModName = master;
+                                t.Risk = "Buffy only edits Plugins.txt. Mod files stay where they are and no save is changed.";
+                                t.NextStep = "Start Skyrim and load your newest good save.";
+                                t.PrimaryLabel = "Yes, move it up";
+                                p.Task = t;
                             }
                         }
                         continue;
@@ -343,10 +376,18 @@ namespace SkyrimModCheck
                     if (dataTop.ContainsKey(mk))
                     {
                         seenMasterProblems.Add(pairKey);
-                        AddProblem(r, Severity.Critical, "plugins", "MASTER OFF",
+                        Problem p = AddProblem(r, Severity.Critical, "plugins", "MASTER OFF",
                             row.Name + " needs " + master + ", but it is turned off",
                             master + " is in Data, but it is not turned on in Plugins.txt.",
                             "Turn " + master + " on in Creations and put it above " + row.Name + ", or turn " + row.Name + " off. Check your saves first.");
+                        BuffyTask t = NewTask("master_off");
+                        t.PluginName = master;
+                        t.DependentPlugin = row.Name;
+                        t.ModName = master;
+                        t.Risk = "Buffy turns the master on in Plugins.txt and moves it above " + row.Name + ". Mod files stay where they are and no save is changed.";
+                        t.NextStep = "Start Skyrim and load your newest good save.";
+                        t.PrimaryLabel = "Yes, turn it on";
+                        p.Task = t;
                         continue;
                     }
 
@@ -508,17 +549,31 @@ namespace SkyrimModCheck
             return saves;
         }
 
-        private static void AnalyzeSaves(CheckResult r, Dictionary<string, FileInfo> dataTop, List<CatalogEntry> catalogEntries, Dictionary<string, List<CatalogEntry>> catalogByFile)
+        private static void AnalyzeSaves(CheckResult r, Dictionary<string, FileInfo> dataTop, List<CatalogEntry> catalogEntries, Dictionary<string, List<CatalogEntry>> catalogByFile, Dictionary<string, string> skippedSaves)
         {
             PluginSummary ps = r.Plugins;
             HashSet<string> currentFullSet = new HashSet<string>(ps.CurrentFullKeys, StringComparer.OrdinalIgnoreCase);
             HashSet<string> currentLightSet = new HashSet<string>(ps.CurrentLightKeys, StringComparer.OrdinalIgnoreCase);
             HashSet<string> enabledSet = new HashSet<string>(ps.EnabledModKeys, StringComparer.OrdinalIgnoreCase);
 
+            foreach (SaveInfo s in r.Saves)
+            {
+                s.IsSkipped = false;
+                s.SkipNote = "";
+                if (skippedSaves == null) continue;
+                string note;
+                if (skippedSaves.TryGetValue(s.FileName, out note))
+                {
+                    s.IsSkipped = true;
+                    s.SkipNote = note ?? "";
+                }
+            }
+
             Dictionary<SaveInfo, OrderMismatch> mismatchesBySave = new Dictionary<SaveInfo, OrderMismatch>();
 
             foreach (SaveInfo s in r.Saves)
             {
+                if (s.IsSkipped) continue;
                 if (!s.HeaderRead || !s.PluginsRead) continue;
 
                 HashSet<string> saveKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -567,12 +622,40 @@ namespace SkyrimModCheck
             r.Order.CurrentFullLine = ps.CurrentFullNames.Count > 0 ? string.Join(" > ", ps.CurrentFullNames.ToArray()) : "(none)";
             r.Order.CurrentLightLine = ps.CurrentLightNames.Count > 0 ? string.Join(" > ", ps.CurrentLightNames.ToArray()) : "(none)";
 
-            // 1. Load order mismatches in the newest saves. Saves with the same difference are grouped.
+            // 1. The likely bad save. It is found before order groups so a good save can anchor the order fix.
+            List<CatalogEntry> installedEntries = BuildInstalledCatalog(catalogEntries, dataTop);
+            RiskInfo bestRisk = PickLikelyBadSave(top, installedEntries, dataTop);
+            if (bestRisk != null)
+            {
+                SaveInfo bad = bestRisk.Save;
+                bad.LikelyBad = true;
+                bad.LikelyReason = BuildRiskReason(bestRisk);
+                bad.LikelyShort = BuildRiskShort(bestRisk);
+
+                SaveInfo alt = FindSafeAlternative(r, bad);
+                string fix;
+                if (alt != null)
+                {
+                    fix = "Load " + alt.DisplayName + " first. If you need " + bad.SaveLabel + ", keep the mods it uses at the same versions and load order. If it still crashes, try another save.";
+                }
+                else
+                {
+                    fix = "Try the newest save that matches your current load order. If every save crashes, restore the plugin order this save was made with.";
+                }
+                Problem badProblem = AddProblem(r, Severity.Critical, "saves", "LIKELY BAD SAVE",
+                    bad.DisplayName + " is the likely bad save",
+                    bad.LikelyReason, fix);
+                badProblem.Task = BuildBadTask(r, bad, bestRisk, alt, ps);
+            }
+
+            // 2. Load order mismatches in the newest saves. Saves with the same difference are grouped.
             List<OrderGroup> orderGroups = new List<OrderGroup>();
             foreach (SaveInfo s in top)
             {
                 OrderMismatch om;
                 if (!mismatchesBySave.TryGetValue(s, out om)) continue;
+                // Do not compare order against a save that is already likely bad or needs removed mods.
+                if (s.LikelyBad || s.NeedsRemovedPlugins) continue;
                 r.Order.Mismatches.Add(om);
                 string key = om.Detail + "|" + om.GroupName + "|" + om.SavePlugin + "|" + om.CurrentPlugin;
                 OrderGroup group = null;
@@ -591,23 +674,35 @@ namespace SkyrimModCheck
             }
             foreach (OrderGroup g in orderGroups)
             {
-                List<string> names = g.Saves.Select(x => x.DisplayName).ToList();
-                string title = g.Saves.Count == 1
-                    ? g.Saves[0].DisplayName + " was made with a different plugin order"
-                    : g.Saves.Count + " newest saves were made with a different plugin order";
+                List<SaveInfo> liveSaves = g.Saves.Where(x => !x.IsSkipped).ToList();
+                if (liveSaves.Count == 0) continue;
+                List<string> names = liveSaves.Select(x => x.DisplayName).ToList();
+                string title = liveSaves.Count == 1
+                    ? liveSaves[0].DisplayName + " was made with a different plugin order"
+                    : liveSaves.Count + " newest saves were made with a different plugin order";
                 string detail = g.First.Detail;
-                if (g.Saves.Count > 1) detail += " Affected saves: " + string.Join("; ", names.ToArray()) + ".";
+                if (liveSaves.Count > 1) detail += " Affected saves: " + string.Join("; ", names.ToArray()) + ".";
                 detail += " This causes the \"different Creations Load Order\" prompt and can crash the game if the player clicks Current.";
-                string fix = g.Saves.Count == 1
+                string fix = liveSaves.Count == 1
                     ? g.First.Fix
                     : "In Creations, align the order with your newest saves, or load a save that matches Plugins.txt. Then click Check my mods again.";
-                AddProblem(r, Severity.Critical, "order", "LOAD ORDER MISMATCH", title, detail, fix);
+                Problem orderProblem = AddProblem(r, Severity.Critical, "order", "LOAD ORDER MISMATCH", title, detail, fix);
+                SaveInfo anchor = liveSaves.FirstOrDefault(x => !x.LikelyBad && !x.NeedsRemovedPlugins) ?? liveSaves[0];
+                BuffyTask t = NewTask("order");
+                t.ModName = "Plugins.txt";
+                t.AnchorSaveFile = anchor.FileName;
+                t.AnchorSaveName = anchor.DisplayName;
+                t.Risk = "Buffy only changes the plugin order in Plugins.txt. Mod files stay where they are and no save is changed.";
+                t.NextStep = "Start Skyrim. If it asks about load order, choose the order that matches " + anchor.SaveLabel + ". Then load " + anchor.DisplayName + ".";
+                t.PrimaryLabel = "Yes, fix the order";
+                orderProblem.Task = t;
             }
 
             // 2. Different mod list but same shared order: a note, not a load-order mismatch.
             List<string> setNotes = new List<string>();
             foreach (SaveInfo s in top)
             {
+                if (s.IsSkipped) continue;
                 if (!s.HeaderRead || !s.PluginsRead) continue;
                 if (!s.CommonOrderMatches) continue;
                 if (!s.NeedsRemovedPlugins && s.AddedMods.Count == 0) continue;
@@ -633,6 +728,7 @@ namespace SkyrimModCheck
             // 3. Unreadable saves.
             foreach (SaveInfo s in r.Saves)
             {
+                if (s.IsSkipped) continue;
                 if (s.HeaderRead && s.PluginsRead) continue;
                 string title = s.SaveLabel + " could not be read fully";
                 string detail = s.FileName + ": " + (string.IsNullOrEmpty(s.ReadError) ? "Unknown read error." : s.ReadError);
@@ -641,34 +737,10 @@ namespace SkyrimModCheck
                     "Do not load this save. Try another save, or check that your game is up to date.");
             }
 
-            // 4. The likely bad save.
-            List<CatalogEntry> installedEntries = BuildInstalledCatalog(catalogEntries, dataTop);
-            RiskInfo bestRisk = PickLikelyBadSave(top, installedEntries, dataTop);
-            if (bestRisk != null)
-            {
-                SaveInfo bad = bestRisk.Save;
-                bad.LikelyBad = true;
-                bad.LikelyReason = BuildRiskReason(bestRisk);
-                bad.LikelyShort = BuildRiskShort(bestRisk);
-
-                SaveInfo alt = FindSafeAlternative(r, bad);
-                string fix;
-                if (alt != null)
-                {
-                    fix = "Load " + alt.DisplayName + " first. If you need " + bad.SaveLabel + ", keep the mods it uses at the same versions and load order. If it still crashes, try another save.";
-                }
-                else
-                {
-                    fix = "Try the newest save that matches your current load order. If every save crashes, restore the plugin order this save was made with.";
-                }
-                AddProblem(r, Severity.Critical, "saves", "LIKELY BAD SAVE",
-                    bad.DisplayName + " is the likely bad save",
-                    bad.LikelyReason, fix);
-            }
-
-            // 5. Newest saves that need removed or turned-off plugins.
+                        // 4. Newest saves that need removed or turned-off plugins.
             foreach (SaveInfo s in top)
             {
+                if (s.IsSkipped) continue;
                 if (!s.HeaderRead || !s.PluginsRead) continue;
                 if (!s.NeedsRemovedPlugins) continue;
 
@@ -747,19 +819,13 @@ namespace SkyrimModCheck
                     fix = "If you need " + s.SaveLabel + ", " + installPhrase + ", or load a save made before it was removed. Do not remove more plugins: " + s.SaveLabel + " still needs " + Util.JoinLimited(req, 2) + ".";
                 }
 
-                Problem p = new Problem();
-                p.Severity = Severity.Critical;
-                p.Section = "saves";
-                p.Tag = tag;
-                p.Title = title;
-                p.Detail = detail;
-                p.Fix = fix;
+                Problem p = AddProblem(r, Severity.Critical, "saves", tag, title, detail, fix);
                 p.WarnPluginRemoval = true;
-                r.Problems.Add(p);
+                p.Task = BuildNeedsTask(s, alt, req, catalogTitles, hasMissing);
             }
 
-            // 6. Older saves beyond the newest list, grouped into one problem.
-            List<SaveInfo> olderNeed = r.Saves.Skip(TopOrderSaveCount).Where(x => x.HeaderRead && x.PluginsRead && x.NeedsRemovedPlugins).ToList();
+            // 5. Older saves beyond the newest list, grouped into one problem.
+            List<SaveInfo> olderNeed = r.Saves.Skip(TopOrderSaveCount).Where(x => !x.IsSkipped && x.HeaderRead && x.PluginsRead && x.NeedsRemovedPlugins).ToList();
             if (olderNeed.Count > 0)
             {
                 List<string> lines = new List<string>();
@@ -776,18 +842,23 @@ namespace SkyrimModCheck
                     ? "1 older save needs removed plugins"
                     : olderNeed.Count + " older saves need removed plugins";
                 string fix = "Ignore " + (olderNeed.Count == 1 ? "this old save" : "these old saves") + " if you do not need " + (olderNeed.Count == 1 ? "it" : "them") + ". If you do, reinstall the missing mods. Do not remove plugins from saves that need them.";
-                Problem p = new Problem();
-                p.Severity = Severity.Warning;
-                p.Section = "saves";
-                p.Tag = "OLD SAVE";
-                p.Title = title;
-                p.Detail = string.Join(" ", lines.ToArray());
-                p.Fix = fix;
+                Problem p = AddProblem(r, Severity.Warning, "saves", "OLD SAVE", title, string.Join(" ", lines.ToArray()), fix);
                 p.WarnPluginRemoval = true;
-                r.Problems.Add(p);
+                SaveInfo alt = FindSafeAlternative(r, null);
+                BuffyTask t = NewTask("skip_saves");
+                t.SaveFile = olderNeed.Count == 1 ? olderNeed[0].FileName : "";
+                t.SaveName = olderNeed.Count == 1 ? olderNeed[0].DisplayName : olderNeed.Count + " older saves";
+                t.AltSaveFile = alt != null ? alt.FileName : "";
+                t.AltSaveName = alt != null ? alt.DisplayName : "";
+                foreach (SaveInfo old in olderNeed) t.Saves.Add(old.FileName);
+                t.ModName = "removed plugins";
+                t.PrimaryLabel = olderNeed.Count == 1 ? "Yes, skip this old save" : "Yes, skip these old saves";
+                t.Risk = "Buffy only marks " + (olderNeed.Count == 1 ? "this old save" : "these old saves") + " as skipped. The save files stay on disk and are never deleted. You can undo this.";
+                t.NextStep = alt != null ? "Start Skyrim, choose Load, and load " + alt.DisplayName + ". Do not load the skipped old saves." : "Start Skyrim and load your newest save marked OK.";
+                p.Task = t;
             }
 
-            // 7. Plugin removal warning.
+            // 6. Plugin removal warning.
             r.PluginRemovalWarning = BuildRemovalWarning(r, top, olderNeed);
 
             // 8. Final status text for every save row.
@@ -960,6 +1031,7 @@ namespace SkyrimModCheck
 
             foreach (SaveInfo s in top)
             {
+                if (s.IsSkipped) continue;
                 if (!s.HeaderRead || !s.PluginsRead) continue;
                 RiskInfo risk = new RiskInfo();
                 risk.Save = s;
@@ -1014,6 +1086,7 @@ namespace SkyrimModCheck
                             bestAbsDays = absDays;
                             risk.HasRecent = true;
                             risk.EntryTitle = e.Title;
+                            risk.Entry = e;
                             risk.FileTime = newest;
                             risk.Diff = diff;
                             risk.ChangedBefore = diff.TotalDays >= 0;
@@ -1080,11 +1153,140 @@ namespace SkyrimModCheck
             return note;
         }
 
+        private static string PickPluginForEntry(CatalogEntry entry, PluginSummary ps)
+        {
+            if (entry == null) return "";
+            string best = "";
+            int bestRank = 99;
+            foreach (string f in entry.Files)
+            {
+                if (!PluginParser.IsPluginName(f)) continue;
+                string key = f.ToLowerInvariant();
+                if (!ps.EnabledModKeys.Contains(key)) continue;
+                PluginRow row = null;
+                foreach (PluginRow rr in ps.Rows)
+                {
+                    if (rr.Enabled && rr.NameKey == key && !rr.IsBase && !rr.IsAutoOfficial && rr.Exists && rr.HeaderValid)
+                    {
+                        row = rr;
+                        break;
+                    }
+                }
+                if (row == null) continue;
+                int rank = f.EndsWith(".esm", StringComparison.OrdinalIgnoreCase) ? 0 : (f.EndsWith(".esp", StringComparison.OrdinalIgnoreCase) ? 1 : 2);
+                if (rank < bestRank)
+                {
+                    bestRank = rank;
+                    best = row.Name;
+                }
+            }
+            return best;
+        }
+
+        private static BuffyTask BuildBadTask(CheckResult r, SaveInfo bad, RiskInfo risk, SaveInfo alt, PluginSummary ps)
+        {
+            BuffyTask t = NewTask("skip_saves");
+            t.SaveFile = bad.FileName;
+            t.SaveName = bad.DisplayName;
+            t.Saves.Add(bad.FileName);
+            t.AltSaveFile = alt != null ? alt.FileName : "";
+            t.AltSaveName = alt != null ? alt.DisplayName : "";
+            t.ModName = risk.HasRecent ? ShortModName(risk.EntryTitle) : bad.SaveLabel;
+            string plugin = PickPluginForEntry(risk.Entry, ps);
+            t.PluginName = plugin;
+            t.NextStep = alt != null
+                ? "Start Skyrim, choose Load, and load " + alt.DisplayName + ". Do not load " + bad.SaveLabel + "."
+                : "Start Skyrim and load your newest safe save. Do not load " + bad.SaveLabel + ".";
+
+            bool otherSaveNeedsPlugin = false;
+            if (!string.IsNullOrEmpty(plugin))
+            {
+                foreach (SaveInfo s in r.Saves)
+                {
+                    if (ReferenceEquals(s, bad) || s.IsSkipped) continue;
+                    if (!s.HeaderRead || !s.PluginsRead) continue;
+                    foreach (string p in s.AllPlugins())
+                    {
+                        if (p.Equals(plugin, StringComparison.OrdinalIgnoreCase))
+                        {
+                            otherSaveNeedsPlugin = true;
+                            break;
+                        }
+                    }
+                    if (otherSaveNeedsPlugin) break;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(plugin) && otherSaveNeedsPlugin)
+            {
+                // Other saves still use this plugin. Skipping the bad save is the safe first choice.
+                t.Kind = "skip_saves_alt_disable";
+                t.PrimaryLabel = "Yes, skip " + bad.SaveLabel;
+                t.Risk = "Buffy marks " + bad.SaveLabel + " as skipped. The save file stays on disk and is never deleted. " + t.ModName + " stays on, so your other saves still work.";
+                t.AltLabel = "Also turn off " + t.ModName;
+                t.AltKind = "disable_and_skip";
+                t.AltRisk = "The " + t.ModName + " house and everything stored in it will be lost from your game. Other saves that use " + t.ModName + " may show a missing content prompt. " + bad.SaveLabel + " will not load while " + t.ModName + " is off.";
+                t.AltNextStep = t.NextStep;
+            }
+            else if (!string.IsNullOrEmpty(plugin))
+            {
+                t.Kind = "disable_and_skip";
+                t.PrimaryLabel = "Yes, do it";
+                t.Risk = "The " + t.ModName + " house and everything stored in it will be lost from your game. " + bad.SaveLabel + " will not load while " + t.ModName + " is off.";
+                t.AltLabel = "Skip save only, keep " + t.ModName;
+                t.AltKind = "skip_only";
+                t.AltRisk = "The " + t.ModName + " house mod stays on. " + bad.SaveLabel + " is marked skipped. Loading it may still crash.";
+                t.AltNextStep = t.NextStep;
+            }
+            else
+            {
+                t.PrimaryLabel = "Yes, skip " + bad.SaveLabel;
+                t.Risk = "Buffy marks " + bad.SaveLabel + " as skipped. The save file stays on disk and is never deleted.";
+            }
+            return t;
+        }
+
+        private static BuffyTask BuildNeedsTask(SaveInfo s, SaveInfo alt, List<string> req, List<string> catalogTitles, bool hasMissing)
+        {
+            BuffyTask t = NewTask("skip_saves");
+            t.SaveFile = s.FileName;
+            t.SaveName = s.DisplayName;
+            t.AltSaveFile = alt != null ? alt.FileName : "";
+            t.AltSaveName = alt != null ? alt.DisplayName : "";
+            t.Saves.Add(s.FileName);
+            t.ModName = catalogTitles.Count > 0 ? ShortModName(catalogTitles[0]) : (req.Count > 0 ? req[0] : "removed mod");
+            if (!hasMissing && s.DisabledPlugins.Count > 0)
+            {
+                t.Kind = "enable_plugin";
+                t.Plugins.AddRange(s.DisabledPlugins);
+                t.ModName = catalogTitles.Count > 0 ? ShortModName(catalogTitles[0]) : s.DisabledPlugins[0];
+                t.PrimaryLabel = s.DisabledPlugins.Count == 1 ? "Yes, re-enable it" : "Yes, re-enable them";
+                t.Risk = "Buffy turns " + Util.JoinLimited(s.DisabledPlugins, 2) + " back on in Plugins.txt. Mod files stay where they are and no save is changed. If a load-order warning shows up next, click Fix with Buffy on it.";
+                t.NextStep = "Click Check my mods again, then start Skyrim and load " + s.DisplayName + ".";
+                t.AltLabel = "Skip this save instead";
+                t.AltKind = "skip_saves";
+                t.AltRisk = "The plugin stays turned off. " + s.SaveLabel + " is marked skipped. Its save file is not deleted.";
+                t.AltNextStep = alt != null
+                    ? "Start Skyrim, choose Load, and load " + alt.DisplayName + ". Do not load " + s.SaveLabel + "."
+                    : "Start Skyrim and load your newest save marked OK.";
+                return t;
+            }
+            t.Kind = "skip_saves";
+            if (hasMissing && s.MissingPlugins.Count > 0) t.PluginName = s.MissingPlugins[0];
+            t.PrimaryLabel = "Yes, skip " + s.SaveLabel;
+            t.Risk = "Buffy marks " + s.SaveLabel + " as skipped. The save file stays on disk and is never deleted.";
+            t.NextStep = alt != null
+                ? "Start Skyrim, choose Load, and load " + alt.DisplayName + ". Do not load " + s.SaveLabel + "."
+                : "After this, click Check my mods and load your newest save marked OK.";
+            return t;
+        }
+
         private static SaveInfo FindSafeAlternative(CheckResult r, SaveInfo exclude)
         {
             foreach (SaveInfo s in r.Saves)
             {
                 if (ReferenceEquals(s, exclude)) continue;
+                if (s.IsSkipped) continue;
                 if (!s.HeaderRead || !s.PluginsRead) continue;
                 if (s.LikelyBad) continue;
                 if (s.NeedsRemovedPlugins) continue;
@@ -1114,6 +1316,13 @@ namespace SkyrimModCheck
 
         private static void FillSaveStatus(SaveInfo s)
         {
+            if (s.IsSkipped)
+            {
+                s.StatusKind = "skipped";
+                s.StatusLabel = "SKIPPED";
+                s.StatusNote = string.IsNullOrEmpty(s.SkipNote) ? "Skipped in Buffy chat. Save file kept." : "Skipped in Buffy chat: " + s.SkipNote;
+                return;
+            }
             if (!s.HeaderRead)
             {
                 s.StatusKind = "unreadable";
@@ -1258,6 +1467,10 @@ namespace SkyrimModCheck
                     {
                         string kind = fi.Length == 0 ? "zero-byte temp save" : "partial save file";
                         tempSaves.Add(MakePartial("Saves", fi.Name, kind, fi.Length == 0 ? "0 bytes" : Util.FormatBytes(fi.Length), fi.Length));
+                        if (fi.Length == 0 && lower.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+                        {
+                            r.TempSaveFiles.Add(f);
+                        }
                     }
                 }
             }
@@ -1299,10 +1512,30 @@ namespace SkyrimModCheck
                 int entryCount = r.PartialCatalogEntries.Count;
                 int fileCount = r.LeftoverCatalogFiles.Count;
                 string detail = "ContentCatalog.txt still lists " + entryCount + " " + Util.Plural(entryCount, "entry", "entries") + " for removed mods, and " + fileCount + " leftover " + Util.Plural(fileCount, "file") + " " + (fileCount == 1 ? "is" : "are") + " still in Data: " + Util.JoinLimited(r.LeftoverCatalogFiles, 4) + ".";
-                AddProblem(r, Severity.Warning, "modfiles", "LEFTOVER FILES",
+                Problem lp = AddProblem(r, Severity.Warning, "modfiles", "LEFTOVER FILES",
                     "Leftover files from removed mods are still in Data",
                     detail,
                     "Safe to ignore: these files do nothing without their plugins. For a clean folder, make a backup, close Skyrim, then remove only these leftover files. Do not edit ContentCatalog.txt.");
+                BuffyTask t = NewTask("cleanup_files");
+                if (!string.IsNullOrEmpty(paths.DataFolder) && Directory.Exists(paths.DataFolder))
+                {
+                    foreach (string name in r.LeftoverCatalogFiles)
+                    {
+                        if (!name.EndsWith(".bsa", StringComparison.OrdinalIgnoreCase)) continue;
+                        string leaf = Path.GetFileName(name);
+                        if (!leaf.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+                        string full = Path.Combine(paths.DataFolder, name);
+                        if (File.Exists(full)) t.Files.Add(full);
+                    }
+                }
+                if (t.Files.Count > 0)
+                {
+                    t.ModName = t.Files.Count + " leftover " + Util.Plural(t.Files.Count, "file");
+                    t.PrimaryLabel = "Yes, clean up safely";
+                    t.Risk = "Buffy deletes only these leftover .bsa files after backing them up. No save files are in this list and no plugin is changed. Undo can put them back.";
+                    t.NextStep = "Click Check my mods after this to see the result.";
+                    lp.Task = t;
+                }
             }
 
             // Leftover temp saves.
@@ -1319,10 +1552,27 @@ namespace SkyrimModCheck
                 }
                 if (tempSaves.Count > 3) bits.Add("+" + (tempSaves.Count - 3) + " more");
                 string detail = string.Join("; ", bits.ToArray()) + (tempSaves.Count == 1 ? " is not a real save. " : " are not real saves. ") + "Skyrim does not load .tmp files.";
-                AddProblem(r, Severity.Warning, "modfiles", "TEMP SAVE FILE",
+                Problem tp = AddProblem(r, Severity.Warning, "modfiles", "TEMP SAVE FILE",
                     title,
                     detail,
                     "Safe to ignore. To tidy up, close Skyrim, make a backup, then remove the " + (tempSaves.Count == 1 ? "file." : "files."));
+                bool allSafeTmp = allEmpty && r.TempSaveFiles.Count == tempSaves.Count && Directory.Exists(paths.SavesFolder);
+                if (allSafeTmp)
+                {
+                    BuffyTask t = NewTask("cleanup_tmp");
+                    foreach (string full in r.TempSaveFiles)
+                    {
+                        if (full.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) t.Files.Add(full);
+                    }
+                    if (t.Files.Count > 0)
+                    {
+                        t.ModName = t.Files.Count + " temp save " + Util.Plural(t.Files.Count, "file");
+                        t.PrimaryLabel = t.Files.Count == 1 ? "Yes, remove the temp file" : "Yes, remove the temp files";
+                        t.Risk = "Buffy deletes only the zero-byte .tmp " + (t.Files.Count == 1 ? "file" : "files") + " after backing " + (t.Files.Count == 1 ? "it" : "them") + " up. Real .ess save files are never touched. Undo can put " + (t.Files.Count == 1 ? "it" : "them") + " back.";
+                        t.NextStep = "Click Check my mods after this to see the result.";
+                        tp.Task = t;
+                    }
+                }
             }
         }
 

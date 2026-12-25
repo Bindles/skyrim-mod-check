@@ -11,7 +11,7 @@ namespace SkyrimModCheck
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("SKYRIM MOD CHECK REPORT");
-            sb.AppendLine("Read-only stability check for Skyrim Special Edition");
+            sb.AppendLine("Stability check for Skyrim Special Edition (Buffy fix helper in the app)");
             sb.AppendLine("Checked: " + Util.FormatDateTime(r.CheckedAt));
             sb.AppendLine();
             if (r.Pass)
@@ -22,7 +22,7 @@ namespace SkyrimModCheck
             else
             {
                 sb.AppendLine("RESULT: " + r.ProblemCount + " " + Util.Plural(r.ProblemCount, "problem") + " found");
-                sb.AppendLine("Do these small fixes first. Nothing on this PC has been changed.");
+                sb.AppendLine("Buffy can fix these with you in the app. Nothing on this PC has been changed.");
             }
             sb.AppendLine();
             sb.AppendLine("FOLDERS CHECKED");
@@ -31,7 +31,8 @@ namespace SkyrimModCheck
             sb.AppendLine("  Saves folder:      " + Safe(r.Paths.SavesFolder) + (r.SavesFolderExists ? "" : "  [not found]"));
             sb.AppendLine("  ContentCatalog:    " + Safe(r.Paths.ContentCatalog) + (r.Catalog.Exists ? "" : "  [not found]"));
             sb.AppendLine();
-            sb.AppendLine("This tool only read files. It did not change, move, or delete any game, mod, or save file.");
+            sb.AppendLine("The check only read files. It did not change, move, or delete any game, mod, or save file.");
+            sb.AppendLine("Buffy fixes files only inside the app, after your yes and after making a backup.");
             sb.AppendLine();
 
             if (!r.Pass)

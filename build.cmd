@@ -12,7 +12,8 @@ if not exist "%CSC%" (
   /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll ^
   /r:System.Web.Extensions.dll /r:System.IO.Compression.dll ^
   src\Models.cs src\Paths.cs src\PluginParser.cs src\SaveParser.cs src\Util.cs ^
-  src\Checker.cs src\ReportBuilder.cs src\Theme.cs src\Controls.cs src\Cards.cs ^
+  src\Checker.cs src\FixEngine.cs src\BuffyBrain.cs src\ReportBuilder.cs ^
+  src\Theme.cs src\Controls.cs src\Cards.cs src\ChatPanel.cs ^
   src\MainForm.cs ^
   src\FoldersForm.cs src\Program.cs
 set "RC=%ERRORLEVEL%"

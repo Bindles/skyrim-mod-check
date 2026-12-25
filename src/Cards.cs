@@ -90,7 +90,7 @@ namespace SkyrimModCheck
             string headline = pass ? "Everything looks fine" : count + " " + Util.Plural(count, "problem") + " found";
             string subline = pass
                 ? "No load-order, save, or mod-file problems were found."
-                : "Do these small fixes first. Nothing on your PC has been changed.";
+                : "Buffy can fix these with you. Nothing changes until you click Yes.";
             int tagH = 22;
             int headY = pad + tagH + 2;
             int headH = Math.Max(36, Draw.Measure(headline, Theme.SummaryHeadline, rw));
@@ -130,10 +130,10 @@ namespace SkyrimModCheck
             int fixW = width - pad - (pad + 32);
             int titleH = Draw.Measure(p.Title, Theme.SummaryTitle, titleW);
             int fixH = Draw.Measure("Fix: " + p.Fix, Theme.SummaryFix, fixW);
-            return Math.Max(20, titleH) + 3 + fixH;
+            return Math.Max(20, titleH) + 3 + fixH + 8 + CardDraw.FixButtonHeight + 2;
         }
 
-        private static void PaintSummaryProblem(Graphics g, Problem p, int number, int width, int y)
+        private void PaintSummaryProblem(Graphics g, Problem p, int number, int width, int y)
         {
             int pad = SummaryPad;
             Color sev = Theme.SeverityColor(p.Severity);
@@ -153,6 +153,8 @@ namespace SkyrimModCheck
             string fix = "Fix: " + p.Fix;
             int fixH = Draw.Measure(fix, Theme.SummaryFix, fixW);
             Draw.Text(g, fix, Theme.SummaryFix, Theme.TextSoft, pad + 32, y + titleH + 3, fixW, fixH + 2);
+            Rectangle br = CardDraw.DrawFixButton(g, pad + 32, y + titleH + 3 + fixH + 8);
+            AddFixHit(p, br);
         }
 
         public override int ComputeHeight(int width)
@@ -191,6 +193,7 @@ namespace SkyrimModCheck
 
         protected override void PaintCard(Graphics g, int width)
         {
+            ClearFixHits();
             int headerBottom = HeaderLayout(g, width);
             if (!HasResult) return;
 
@@ -291,6 +294,7 @@ namespace SkyrimModCheck
 
         protected override void PaintCard(Graphics g, int width)
         {
+            ClearFixHits();
             List<Problem> problems = Problems();
             string pill = problems.Count == 0 ? "PASS" : (problems.Count == 1 ? "1 PROBLEM" : problems.Count + " PROBLEMS");
             PaintCardHeader(g, width, "1", "Plugins and load order", "Enabled files, masters, and load positions", pill, problems.Count == 0 ? "ok" : "bad");
@@ -308,7 +312,7 @@ namespace SkyrimModCheck
             }
             else
             {
-                y = CardDraw.DrawBlocks(g, problems, Pad, y, inner, 14);
+                y = CardDraw.DrawBlocks(g, problems, Pad, y, inner, 14, AddFixHit);
                 y += 14;
             }
 
@@ -416,6 +420,7 @@ namespace SkyrimModCheck
 
         protected override void PaintCard(Graphics g, int width)
         {
+            ClearFixHits();
             OrderSummary o = _result.Order;
             string pill;
             string pillKind;
@@ -475,7 +480,7 @@ namespace SkyrimModCheck
             int mh = CardDraw.MeasureIconBox(mt, mb, Theme.BoxBody, width);
             CardDraw.DrawIconBox(g, new Rectangle(Pad, y, inner, mh), "bad", "!", mt, mb, Theme.BoxBody);
             y += mh + 14;
-            y = CardDraw.DrawBlocks(g, _result.ProblemsFor("order"), Pad, y, inner, 14);
+            y = CardDraw.DrawBlocks(g, _result.ProblemsFor("order"), Pad, y, inner, 14, AddFixHit);
             y += 14;
             PaintCurrentOrder(g, width, y);
         }
@@ -497,8 +502,6 @@ namespace SkyrimModCheck
         {
             _result = result;
             _showAll = false;
-            MouseClick += OnCardClick;
-            MouseMove += OnCardMove;
         }
 
         public void ToggleAll()
@@ -508,25 +511,20 @@ namespace SkyrimModCheck
             Invalidate();
         }
 
-        private void OnCardClick(object sender, MouseEventArgs e)
+        protected override bool HandleCardClick(Point pt)
         {
-            if (_hasToggle && _toggleRect.Contains(e.Location))
+            if (_hasToggle && _toggleRect.Contains(pt))
             {
                 EventHandler h = ToggleAllRequested;
                 if (h != null) h(this, EventArgs.Empty);
+                return true;
             }
+            return false;
         }
 
-        private void OnCardMove(object sender, MouseEventArgs e)
+        protected override bool IsInteractiveAt(Point pt)
         {
-            if (_hasToggle && _toggleRect.Contains(e.Location))
-            {
-                if (Cursor != Cursors.Hand) Cursor = Cursors.Hand;
-            }
-            else
-            {
-                if (Cursor != Cursors.Default) Cursor = Cursors.Default;
-            }
+            return _hasToggle && _toggleRect.Contains(pt);
         }
 
         private void Columns(int width, out int x1, out int x2, out int x3, out int w1, out int w2, out int w3, out int w4)
@@ -563,6 +561,7 @@ namespace SkyrimModCheck
             if (kind == "ok") { fg = Theme.GreenText; bg = Theme.GreenBg; border = Theme.GreenBorder; }
             else if (kind == "note") { fg = Theme.BlueText; bg = Theme.BlueBg; border = Theme.BlueBorder; }
             else if (kind == "order") { fg = Theme.AmberText; bg = Theme.AmberBg; border = Theme.AmberBorder; }
+            else if (kind == "skipped") { fg = Theme.TextSoft; bg = Color.FromArgb(236, 238, 240); border = Color.FromArgb(214, 218, 222); }
             else { fg = Theme.RedText; bg = Theme.RedBg; border = Theme.RedBorder; }
         }
 
@@ -583,11 +582,13 @@ namespace SkyrimModCheck
         public override int ComputeHeight(int width)
         {
             int y = CardDraw.ContentTop;
+            int inner = width - Pad * 2;
             List<Problem> problems = _result.ProblemsFor("saves");
             if (!_result.SavesFolderExists)
             {
-                return y + CardDraw.MeasureBlocks(problems, width - Pad * 2, 14) + 22;
+                return y + CardDraw.MeasureBlocks(problems, inner, 14) + 22;
             }
+            if (problems.Count > 0) y += CardDraw.MeasureBlocks(problems, inner, 14) + 14;
             if (_result.Saves.Count == 0)
             {
                 string title = "No saves found";
@@ -623,6 +624,7 @@ namespace SkyrimModCheck
             if (s.StatusKind == "bad" || s.StatusKind == "missing" || s.StatusKind == "unreadable") tint = Color.FromArgb(253, 243, 240);
             else if (s.StatusKind == "order") tint = Color.FromArgb(255, 248, 235);
             else if (s.StatusKind == "note") tint = Color.FromArgb(244, 248, 252);
+            else if (s.StatusKind == "skipped") tint = Color.FromArgb(247, 247, 246);
             if (!tint.IsEmpty)
             {
                 Theme.FillRound(g, new Rectangle(Pad, y, width - Pad * 2, h - 2), 9, tint);
@@ -649,6 +651,7 @@ namespace SkyrimModCheck
             if (s.StatusKind == "bad" || s.StatusKind == "missing" || s.StatusKind == "unreadable") noteColor = Theme.RedText;
             else if (s.StatusKind == "order") noteColor = Theme.AmberText;
             else if (s.StatusKind == "note") noteColor = Theme.BlueText;
+            else if (s.StatusKind == "skipped") noteColor = Theme.Muted;
             Draw.Text(g, s.StatusNote, Theme.RowSmall, noteColor, x3 + w3 + pillW + 10, ty + 1, Math.Max(80, w4 - pillW - 10), h - 12);
 
             Draw.Hairline(g, Pad, y + h - 1, width - Pad * 2, Theme.Hairline);
@@ -656,6 +659,7 @@ namespace SkyrimModCheck
 
         protected override void PaintCard(Graphics g, int width)
         {
+            ClearFixHits();
             List<Problem> problems = _result.ProblemsFor("saves");
             string pill;
             string kind;
@@ -685,9 +689,15 @@ namespace SkyrimModCheck
             int y = CardDraw.ContentTop;
             if (!_result.SavesFolderExists)
             {
-                CardDraw.DrawBlocks(g, problems, Pad, y, inner, 14);
+                CardDraw.DrawBlocks(g, problems, Pad, y, inner, 14, AddFixHit);
                 _hasToggle = false;
+                _toggleRect = Rectangle.Empty;
                 return;
+            }
+            if (problems.Count > 0)
+            {
+                y = CardDraw.DrawBlocks(g, problems, Pad, y, inner, 14, AddFixHit);
+                y += 14;
             }
             if (_result.Saves.Count == 0)
             {
@@ -696,6 +706,7 @@ namespace SkyrimModCheck
                 int boxH = CardDraw.MeasureIconBox(title, body, Theme.BoxBody, width);
                 CardDraw.DrawIconBox(g, new Rectangle(Pad, y, inner, boxH), "info", "i", title, body, Theme.BoxBody);
                 _hasToggle = false;
+                _toggleRect = Rectangle.Empty;
                 return;
             }
 
@@ -829,6 +840,7 @@ namespace SkyrimModCheck
 
         protected override void PaintCard(Graphics g, int width)
         {
+            ClearFixHits();
             List<Problem> problems = Problems();
             string pill = problems.Count == 0 ? "PASS" : (problems.Count == 1 ? "1 PROBLEM" : problems.Count + " PROBLEMS");
             PaintCardHeader(g, width, "4", "Mod files", "Recent changes, partial files, and remnants in Data", pill, problems.Count == 0 ? "ok" : "bad");
@@ -867,7 +879,7 @@ namespace SkyrimModCheck
                 y += 8;
                 Draw.Single(g, "EMPTY, PARTIAL, AND LEFTOVER FILES", Theme.SubHead, Theme.Muted, new Rectangle(Pad, y, inner, 16), Draw.SingleLeftNoEllipsis);
                 y += 20;
-                y = CardDraw.DrawBlocks(g, problems, Pad, y, inner, 12);
+                y = CardDraw.DrawBlocks(g, problems, Pad, y, inner, 12, AddFixHit);
                 y += 12;
             }
             else

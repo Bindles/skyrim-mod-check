@@ -81,6 +81,14 @@ namespace SkyrimModCheck
         public static readonly Font RowTiny = new Font("Segoe UI", 8.1f, FontStyle.Regular);
         public static readonly Font SubHead = new Font("Segoe UI", 8f, FontStyle.Bold);
         public static readonly Font Link = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+        public static readonly Font FixButton = new Font("Segoe UI", 9f, FontStyle.Bold);
+
+        public static readonly Font ChatTitle = new Font("Georgia", 18f, FontStyle.Bold);
+        public static readonly Font ChatSub = new Font("Segoe UI", 9f, FontStyle.Regular);
+        public static readonly Font ChatBubble = new Font("Segoe UI", 9.6f, FontStyle.Regular);
+        public static readonly Font ChatBubbleBold = new Font("Segoe UI", 9.6f, FontStyle.Bold);
+        public static readonly Font ChatRole = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+        public static readonly Font ChatInput = new Font("Segoe UI", 10.2f, FontStyle.Regular);
 
         public static GraphicsPath RoundRect(Rectangle r, int radius)
         {
