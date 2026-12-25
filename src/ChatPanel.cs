@@ -286,6 +286,8 @@ namespace SkyrimModCheck
         private RoundedButton _logBtn;
         private RoundedButton _backupBtn;
         private RoundedButton _backBtn;
+        private RoundedButton _stopBtn;
+        private int _headerLeft;
         private VScrollBar _vbar;
         private int _scrollY;
         private readonly List<RoundedButton> _optionBtns = new List<RoundedButton>();
@@ -336,9 +338,21 @@ namespace SkyrimModCheck
                 RefreshChat();
             };
 
+            _stopBtn = new RoundedButton();
+            _stopBtn.Kind = ButtonKind.Danger;
+            _stopBtn.Text = "Stop  (Ctrl+Alt+X)";
+            _stopBtn.Font = Theme.ButtonSecondary;
+            _stopBtn.BackColor = Color.White;
+            _stopBtn.Visible = false;
+            _stopBtn.Click += delegate
+            {
+                GameUi.RequestAbort("the Stop button");
+            };
+
             _header.Controls.Add(_backBtn);
             _header.Controls.Add(_logBtn);
             _header.Controls.Add(_backupBtn);
+            _header.Controls.Add(_stopBtn);
 
             _scroll = new BufferedPanel();
             _scroll.Dock = DockStyle.Fill;
@@ -411,11 +425,42 @@ namespace SkyrimModCheck
 
         public void Start(AppPaths paths, CheckResult result, Problem problem)
         {
-            if (_brain != null) _brain.ResultChanged -= OnBrainResultChanged;
+            if (_brain != null)
+            {
+                _brain.ResultChanged -= OnBrainResultChanged;
+                _brain.Updated -= OnBrainUpdated;
+            }
             _brain = new BuffyBrain(paths, result, problem);
             _brain.ResultChanged += OnBrainResultChanged;
+            _brain.Updated += OnBrainUpdated;
             _input.Text = "";
             RefreshChat();
+        }
+
+        // Light refresh while game input runs: updates messages and the Stop button without disposing the clicked button.
+        private void OnBrainUpdated(object sender, EventArgs e)
+        {
+            if (_brain == null) return;
+            SyncHeaderState();
+            _canvas.SetMessages(_brain.Messages);
+            LayoutConversation();
+            ScrollToBottom();
+            _header.Invalidate(true);
+            _canvas.Invalidate();
+        }
+
+        private void SyncHeaderState()
+        {
+            if (_brain == null) return;
+            bool ui = _brain.UiActive;
+            _stopBtn.Visible = ui;
+            _backBtn.Enabled = !ui;
+            _logBtn.Enabled = !ui;
+            _backupBtn.Enabled = !ui;
+            _input.Enabled = !ui;
+            _sendBtn.Enabled = !ui;
+            foreach (RoundedButton b in _optionBtns) b.Visible = !ui;
+            LayoutHeaderButtons();
         }
 
         private void OnBrainResultChanged(object sender, EventArgs e)
@@ -442,7 +487,7 @@ namespace SkyrimModCheck
             g.Clear(Color.White);
             Draw.Hairline(g, 0, _header.Height - 1, _header.Width, Theme.CardBorder);
 
-            int textW = Math.Max(180, _backupBtn.Left - 18 - 86);
+            int textW = Math.Max(180, _headerLeft - 18 - 86);
             using (SolidBrush sb = new SolidBrush(Theme.GoldSoft))
             {
                 g.FillEllipse(sb, 24, 21, 46, 46);
@@ -468,6 +513,15 @@ namespace SkyrimModCheck
             _logBtn.SetBounds(_backBtn.Left - gap - logW, y, logW, h);
             int backupW = 126;
             _backupBtn.SetBounds(_logBtn.Left - gap - backupW, y, backupW, h);
+            int left = _backupBtn.Left;
+            if (_stopBtn != null && _stopBtn.Visible)
+            {
+                int stopW = Math.Max(170, Draw.MeasureSingle(_stopBtn.Text, Theme.ButtonSecondary) + 40);
+                _stopBtn.SetBounds(_backupBtn.Left - gap - stopW, y, stopW, h);
+                _stopBtn.BringToFront();
+                left = _stopBtn.Left;
+            }
+            _headerLeft = left;
         }
 
         private void RefreshChat()
@@ -478,6 +532,8 @@ namespace SkyrimModCheck
             LayoutFooter();
             LayoutConversation();
             ScrollToBottom();
+            SyncHeaderState();
+            LayoutHeaderButtons();
             _footer.Invalidate(true);
             _header.Invalidate(true);
             Invalidate(true);
@@ -681,6 +737,7 @@ namespace SkyrimModCheck
             string lower = (id ?? "").ToLowerInvariant();
             if (lower == "undo") _brain.RequestUndo();
             else if (lower == "backup") _brain.RequestBackupNow();
+            else if (lower == "stop") GameUi.RequestAbort("the Stop button");
             else _brain.Choose(id);
             RefreshChat();
         }

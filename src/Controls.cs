@@ -140,7 +140,8 @@ namespace SkyrimModCheck
     public enum ButtonKind
     {
         Primary,
-        Secondary
+        Secondary,
+        Danger
     }
 
     public class RoundedButton : Button
@@ -178,6 +179,13 @@ namespace SkyrimModCheck
                 else if (_down) { fill = Theme.GoldPressed; fg = Theme.Text; border = Color.FromArgb(176, 128, 15); }
                 else if (_hover) { fill = Theme.GoldHover; fg = Theme.Text; border = Color.FromArgb(196, 145, 26); }
                 else { fill = Theme.Gold; fg = Theme.Text; border = Color.FromArgb(191, 141, 24); }
+            }
+            else if (Kind == ButtonKind.Danger)
+            {
+                if (!Enabled) { fill = Color.FromArgb(232, 220, 216); fg = Color.FromArgb(165, 145, 140); border = Color.FromArgb(221, 205, 201); }
+                else if (_down) { fill = Color.FromArgb(139, 27, 21); fg = Color.White; border = Color.FromArgb(112, 21, 16); }
+                else if (_hover) { fill = Color.FromArgb(198, 48, 38); fg = Color.White; border = Color.FromArgb(145, 29, 23); }
+                else { fill = Theme.Red; fg = Color.White; border = Color.FromArgb(133, 26, 20); }
             }
             else
             {

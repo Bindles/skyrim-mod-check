@@ -38,8 +38,11 @@ namespace SkyrimModCheck
 
         private string _backupReturnState;
         private List<ChatOption> _backupReturnOptions;
+        private bool _uiActive;
+        private bool _turnOffFromAlt;
 
         public event EventHandler ResultChanged;
+        public event EventHandler Updated;
 
         public BuffyBrain(AppPaths paths, CheckResult result, Problem problem)
         {
@@ -62,6 +65,7 @@ namespace SkyrimModCheck
         public Problem Problem { get { return _problem; } }
         public BuffyTask Task { get { return _task; } }
         public string State { get { return _state; } }
+        public bool UiActive { get { return _uiActive; } }
 
         public bool CanUndo
         {
@@ -72,6 +76,7 @@ namespace SkyrimModCheck
         {
             get
             {
+                if (_uiActive) return false;
                 if (_state != null && _state.StartsWith("await_")) return false;
                 return CanUndo;
             }
@@ -115,11 +120,26 @@ namespace SkyrimModCheck
             _messages.Add(m);
         }
 
+        private void RaiseUpdated()
+        {
+            EventHandler h = Updated;
+            if (h != null) h(this, EventArgs.Empty);
+        }
+
+        private bool IsTurnOffTask()
+        {
+            BuffyTask t = _task;
+            if (t == null) return false;
+            if (t.Kind == "disable_and_skip") return true;
+            return t.Kind == "skip_saves_alt_disable" && t.AltKind == "disable_and_skip";
+        }
+
         private void AskOneYes(string question, string primaryLabel, bool hasAlt, string altLabel, string noLabel)
         {
             List<ChatOption> list = new List<ChatOption>();
             list.Add(Opt("primary", string.IsNullOrEmpty(primaryLabel) ? "Yes, do it" : primaryLabel, true));
             if (hasAlt && !string.IsNullOrEmpty(altLabel)) list.Add(Opt("alt", altLabel, false));
+            list.Add(Opt("steps", "Show me the steps", false));
             list.Add(Opt("no", string.IsNullOrEmpty(noLabel) ? "No, not now" : noLabel, false));
             _options = list;
         }
@@ -132,9 +152,10 @@ namespace SkyrimModCheck
         {
             _state = "idle";
             Add("buffy", "Hi, I'm Buffy. I help fix Skyrim mod problems for real, with your okay.");
-            Add("buffy", "Click Fix with Buffy on a problem. I will explain the problem in plain words, ask you one clear yes, back up your files first, and then do the fix.");
+            Add("buffy", "Click Fix with Buffy on a problem. I will explain the problem in plain words, ask you one clear yes, back up your files first, and then do the fix. Every problem also has exact steps you can follow by hand.");
+            Add("buffy", "I can also use the Skyrim Creations menu with real mouse and keyboard input for one step, like turning a mod off when Plugins.txt is locked. I ask one clear yes first, say each step before I do it, and stop at once if the screen does not match. A Stop button and Ctrl+Alt+X stop me. I never touch a save or press Delete.");
             if (CanUndo) Add("buffy", "You can also undo your last fix. Click Undo last fix when you are ready.");
-            SetDoneOptions();
+            SetOptions(Opt("test_ui", "Test Skyrim input", false), Opt("close", "Back to results", true));
         }
 
         private void StartProblem(Problem p)
@@ -148,6 +169,7 @@ namespace SkyrimModCheck
             {
                 string alt = string.IsNullOrEmpty(t.AltSaveName) ? "your newest good save" : t.AltSaveName;
                 Add("buffy", "My fix, step by step:\n1. I back up your Saves folder and Plugins.txt.\n2. I turn off " + t.ModName + " in Plugins.txt. I keep its files on disk.\n3. I mark " + t.SaveName + " as skipped. I never delete a save file.\n4. You load " + alt + " to keep playing.");
+                Add("buffy", "The file fix is my first choice when Plugins.txt is not locked. If Skyrim has Plugins.txt locked, I can turn off " + t.ModName + " in the Skyrim Creations menu with real mouse and keyboard input, one step at a time. You can also click Show me the steps at any time.");
                 if (!string.IsNullOrEmpty(t.Risk)) Add("danger", "Risk: " + t.Risk);
                 Add("buffy", "Do you want me to do this now?");
                 AskOneYes("Do you want me to do this now?", t.PrimaryLabel, true, t.AltLabel, "No, not now");
@@ -167,6 +189,7 @@ namespace SkyrimModCheck
             {
                 string alt = string.IsNullOrEmpty(t.AltSaveName) ? "your newest good save" : t.AltSaveName;
                 Add("buffy", "My fix, step by step:\n1. I back up your Saves folder and Plugins.txt.\n2. I mark " + t.SaveName + " as skipped. The save file stays on disk, and I never delete saves.\n3. I leave " + t.ModName + " turned on, so " + alt + " keeps working.\n4. You load " + alt + " to keep playing.");
+                Add("buffy", "If you pick the extra option to also turn off " + t.ModName + ", I try Plugins.txt first. If Skyrim has Plugins.txt locked, I can use the Skyrim Creations menu with real mouse and keyboard input. You can also click Show me the steps at any time.");
                 if (!string.IsNullOrEmpty(t.Risk)) Add("danger", "Risk: " + t.Risk);
                 if (!string.IsNullOrEmpty(t.AltRisk)) Add("danger", "Only if you pick the extra option: " + t.AltRisk);
                 Add("buffy", "Do you want me to do this now?");
@@ -238,9 +261,10 @@ namespace SkyrimModCheck
                 return;
             }
 
-            // Manual only: explain and give the safe written fix, but change nothing.
+            // Manual only: explain and give the exact numbered steps. Nothing is changed.
             Add("buffy", "The safe fix is: " + p.Fix);
-            Add("buffy", "I cannot do this one for you automatically, because it needs Steam, Creations, or a file that is missing. Nothing has been changed.");
+            Add("buffy", "I cannot do this one for you automatically, because it needs Steam, Creations, a download, or a file that is missing. Nothing has been changed. Here are the exact steps to do it by hand:");
+            Add("buffy", ManualGuide.ForProblem(_result, p));
             _state = "manual";
             Add("buffy", "You can click Back to results when you are ready.");
             SetDoneOptions();
@@ -279,6 +303,7 @@ namespace SkyrimModCheck
 
         public void Choose(string optionId)
         {
+            if (_uiActive) return;
             ChatOption o = FindOption(optionId);
             string label = o != null ? o.Label : optionId;
             Add("user", label);
@@ -287,6 +312,39 @@ namespace SkyrimModCheck
 
         private void ExecuteChoice(string optionId)
         {
+            if (_uiActive) return;
+            if (optionId == "steps")
+            {
+                ShowManualSteps();
+                return;
+            }
+            if (optionId == "test_ui")
+            {
+                BeginUiTestConfirm();
+                return;
+            }
+            if (optionId == "test_ui_yes")
+            {
+                ExecuteUiTest();
+                return;
+            }
+            if (optionId == "test_ui_no")
+            {
+                Add("buffy", "Okay, I did not test Skyrim input. Nothing was changed.");
+                _state = "done";
+                SetDoneOptions();
+                return;
+            }
+            if (optionId == "ui_turnoff")
+            {
+                ExecuteTurnOffUi();
+                return;
+            }
+            if (optionId == "manual_done")
+            {
+                ExecuteManualDone();
+                return;
+            }
             if (optionId == "primary")
             {
                 ExecutePrimary();
@@ -300,7 +358,7 @@ namespace SkyrimModCheck
             if (optionId == "no")
             {
                 Add("buffy", "Okay, I did not change anything. All your files are safe.");
-                if (_state == "await_primary")
+                if (_state == "await_primary" || _state == "await_turnoff_method")
                 {
                     Add("buffy", "Click Fix with Buffy on any problem whenever you want another try.");
                 }
@@ -339,6 +397,7 @@ namespace SkyrimModCheck
 
         public void RequestUndo()
         {
+            if (_uiActive) return;
             Add("user", "Undo last fix");
             StartUndoConfirm();
         }
@@ -406,6 +465,7 @@ namespace SkyrimModCheck
 
         public void RequestBackupNow()
         {
+            if (_uiActive) return;
             if (_state == "await_backup")
             {
                 Add("buffy", "I am already asking about the backup. Please click Yes, back up now or No, not now.");
@@ -466,13 +526,7 @@ namespace SkyrimModCheck
             if (t == null) { _state = "done"; SetDoneOptions(); return; }
             if (t.Kind == "disable_and_skip")
             {
-                string alt = string.IsNullOrEmpty(t.AltSaveName) ? "a good save" : t.AltSaveName;
-                string note = "Skipped so " + t.ModName + " can stay off. Load " + alt + ".";
-                string title = "Disable " + t.ModName + " and skip " + t.SaveName;
-                FixResult r = FixEngine.DoDisableAndSkip(_paths, _result, t.PluginName, t.ModName, t.SaveFile, note, title);
-                string success = "I turned off " + t.ModName + " in Plugins.txt (its files are still in Data) and marked " + t.SaveName + " as skipped.";
-                string shortChange = "Before: " + t.ModName + " was ON in Plugins.txt; " + t.SaveName + " was not skipped.\nAfter: " + t.ModName + " is OFF in Plugins.txt (files kept); " + t.SaveName + " is marked SKIPPED. Its save file is still on disk.";
-                FinishFix(r, success, t.NextStep, shortChange, "");
+                ExecuteTurnOffFile(false);
                 return;
             }
             if (t.Kind == "order")
@@ -564,21 +618,362 @@ namespace SkyrimModCheck
             SetDoneOptions();
         }
 
+        // ------------------------------------------------------------------
+        // Turn off a mod: file first, Skyrim menu when Plugins.txt is locked
+        // ------------------------------------------------------------------
+
+        private void ExecuteTurnOffFile(bool fromAlt)
+        {
+            BuffyTask t = _task;
+            if (t == null) { _state = "done"; SetDoneOptions(); return; }
+            if (FixEngine.IsPluginsLocked(_paths))
+            {
+                StartTurnOffChoice(fromAlt);
+                return;
+            }
+            DoTurnOffFileNow(fromAlt);
+        }
+
+        private void DoTurnOffFileNow(bool fromAlt)
+        {
+            BuffyTask t = _task;
+            string alt = string.IsNullOrEmpty(t.AltSaveName) ? "a good save" : t.AltSaveName;
+            string note = fromAlt
+                ? "Skipped after turning off " + t.ModName + ". Load " + alt + "."
+                : "Skipped so " + t.ModName + " can stay off. Load " + alt + ".";
+            string title = fromAlt ? "Turn off " + t.ModName + " and skip " + t.SaveName : "Disable " + t.ModName + " and skip " + t.SaveName;
+            FixResult r = FixEngine.DoDisableAndSkip(_paths, _result, t.PluginName, t.ModName, t.SaveFile, note, title);
+            if (!r.Success && !r.NoChange && r.Message != null && r.Message.IndexOf("locked", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                // The file became locked between the check and the edit. Offer the Skyrim menu.
+                StartTurnOffChoice(fromAlt);
+                return;
+            }
+            string success = "I turned off " + t.ModName + " in Plugins.txt (its files are still in Data) and marked " + t.SaveName + " as skipped.";
+            string shortChange = "Before: " + t.ModName + " was ON in Plugins.txt; " + t.SaveName + " was not skipped.\nAfter: " + t.ModName + " is OFF in Plugins.txt (files kept); " + t.SaveName + " is marked SKIPPED. Its save file is still on disk.";
+            string extra = "";
+            string next = t.NextStep;
+            if (fromAlt)
+            {
+                extra = string.IsNullOrEmpty(t.AltRisk) ? "" : "Remember: " + t.AltRisk + " If other saves now need " + t.ModName + ", click Fix with Buffy on their problems after this.";
+                next = string.IsNullOrEmpty(t.AltNextStep) ? t.NextStep : t.AltNextStep;
+            }
+            FinishFix(r, success, next, shortChange, extra);
+        }
+
+        private void StartTurnOffChoice(bool fromAlt)
+        {
+            _turnOffFromAlt = fromAlt;
+            BuffyTask t = _task;
+            string mod = string.IsNullOrEmpty(t.ModName) ? "the mod" : t.ModName;
+            Add("buffy", "Plugins.txt is locked for writing, probably because Skyrim is open. I did not change any file. I can turn off \"" + mod + "\" in Skyrim's Creations menu with real mouse and keyboard input, one step at a time.");
+            Add("buffy", "I will say each step in this chat before it happens. The Stop button at the top and the Ctrl+Alt+X hotkey stop me at any time. I never open, overwrite, or delete a save, I never press Delete, and I never click on a guess. If the screen does not match what I expect, I stop and show you the steps.");
+            UiWindowInfo win = GameUi.FindSkyrimWindow();
+            if (win == null)
+            {
+                string why = GameUi.IsSkyrimRunning() ? "Skyrim is running, but I could not find its main window." : "Skyrim is not running.";
+                Add("buffy", "I cannot use the Skyrim menu now. " + why + " Nothing was changed. Here are the exact steps to do it by hand:");
+                Add("buffy", ManualGuide.ForTurnOff(t.ModName, t.SaveName, t.AltSaveName));
+                SetOptions(Opt("ui_turnoff", "Try the Skyrim menu again", true), Opt("steps", "Show me the steps", false), Opt("no", "No, not now", false));
+                _state = "await_turnoff_method";
+                return;
+            }
+            Add("buffy", "I found the Skyrim window: " + win.Describe() + ".");
+            Add("buffy", "Do you want me to turn off \"" + mod + "\" in the Skyrim Creations menu now? I will first make a backup, then use the mouse and keyboard for this one fix.");
+            SetOptions(Opt("ui_turnoff", "Yes, use the Skyrim menu", true), Opt("steps", "No, show me the steps", false), Opt("no", "No, not now", false));
+            _state = "await_turnoff_method";
+        }
+
+        private void ExecuteTurnOffUi()
+        {
+            BuffyTask t = _task;
+            if (t == null || !IsTurnOffTask()) { _state = "done"; SetDoneOptions(); return; }
+            bool fromAlt = _turnOffFromAlt;
+            string mod = string.IsNullOrEmpty(t.ModName) ? "the mod" : t.ModName;
+
+            // File path stays preferred: if Plugins.txt is not locked anymore, use it instead.
+            if (!FixEngine.IsPluginsLocked(_paths))
+            {
+                Add("buffy", "Plugins.txt is not locked now, so I will use the file fix instead of the game menu.");
+                DoTurnOffFileNow(fromAlt);
+                return;
+            }
+
+            UiWindowInfo win = GameUi.FindSkyrimWindow();
+            if (win == null)
+            {
+                string why = GameUi.IsSkyrimRunning() ? "Skyrim is running, but I could not find its main window." : "Skyrim is not running.";
+                Add("buffy", "I did not use the Skyrim menu because " + why + " Nothing was changed. Here are the exact steps to do it by hand:");
+                Add("buffy", ManualGuide.ForTurnOff(t.ModName, t.SaveName, t.AltSaveName));
+                SetTurnOffFailedOptions();
+                _state = "manual_shown";
+                return;
+            }
+            string bringError;
+            if (!GameUi.BringToFront(win, out bringError))
+            {
+                Add("buffy", "I did not use the Skyrim menu. " + bringError + " Nothing was changed. Here are the exact steps to do it by hand:");
+                Add("buffy", ManualGuide.ForTurnOff(t.ModName, t.SaveName, t.AltSaveName));
+                SetTurnOffFailedOptions();
+                _state = "manual_shown";
+                return;
+            }
+            Add("buffy", "The Skyrim window is in front. Before I touch the game menu, I will make a backup of your Saves folder and Plugins.txt.");
+            FixResult backup = FixEngine.DoBackupNow(_paths);
+            if (!backup.Success)
+            {
+                Add("buffy", "I could not make the backup, so I did not use the Skyrim menu. " + backup.Message + " Here are the exact steps to do it by hand:");
+                Add("buffy", ManualGuide.ForTurnOff(t.ModName, t.SaveName, t.AltSaveName));
+                SetTurnOffFailedOptions();
+                _state = "manual_shown";
+                return;
+            }
+            Add("buffy", "Backup made:\n" + backup.BackupFolder);
+
+            _uiActive = true;
+            _state = "ui_running";
+            SetOptions();
+            Add("buffy", "Yes. I will use the Skyrim window now, one step at a time. Click Stop at the top or press Ctrl+Alt+X to stop me. I will say each step before it happens. I never touch a save slot and I never press Delete.");
+            RaiseUpdated();
+
+            UiResult res;
+            try
+            {
+                res = GameUi.TurnOffPlugin(win, t.PluginName, t.ModName, delegate(string text)
+                {
+                    Add("buffy", text);
+                    RaiseUpdated();
+                });
+            }
+            catch (Exception ex)
+            {
+                res = new UiResult();
+                res.Success = false;
+                res.Uncertain = true;
+                res.Reason = "I hit an unexpected error while using the Skyrim window: " + ex.Message;
+                FixEngine.LogUiEntry("Turn off " + mod + ": error", win.Describe(), "(none)", "(not read)", "None", "FAILED: " + ex.Message);
+            }
+            finally
+            {
+                _uiActive = false;
+            }
+
+            if (res.Success && res.DisabledConfirmed)
+            {
+                CompleteTurnOffSuccess(res, backup, fromAlt);
+                return;
+            }
+
+            if (res.Stopped)
+            {
+                Add("buffy", "Stopped. " + res.Reason + " I did not send any more input.");
+                Add("buffy", "I cannot confirm that \"" + mod + "\" is off. Look at the Skyrim screen, then use these exact steps to finish by hand:");
+            }
+            else
+            {
+                Add("buffy", "I stopped. " + res.Reason);
+                if (res.Uncertain) Add("buffy", "I cannot confirm the final state of the Skyrim screen, so check it before you continue. I did not try again.");
+                Add("buffy", "Here are the exact steps to finish by hand:");
+            }
+            Add("buffy", ManualGuide.ForTurnOff(t.ModName, t.SaveName, t.AltSaveName));
+            SetTurnOffFailedOptions();
+            _state = "manual_shown";
+        }
+
+        private void SetTurnOffFailedOptions()
+        {
+            SetOptions(Opt("manual_done", "I did it by hand: mark the save skipped", true),
+                Opt("ui_turnoff", "Try the Skyrim menu again", false),
+                Opt("steps", "Show me the steps", false),
+                Opt("close", "Back to results", false));
+        }
+
+        private void CompleteTurnOffSuccess(UiResult res, FixResult backup, bool fromAlt)
+        {
+            BuffyTask t = _task;
+            string mod = string.IsNullOrEmpty(t.ModName) ? "the mod" : t.ModName;
+            string alt = string.IsNullOrEmpty(t.AltSaveName) ? "a good save" : t.AltSaveName;
+            Add("success", "Done. I turned off \"" + mod + "\" in Skyrim's Creations menu and confirmed it.");
+            Add("buffy", res.Summary);
+            if (!string.IsNullOrEmpty(res.Reason)) Add("buffy", res.Reason);
+            Add("buffy", "The Skyrim menu change was made with real mouse and keyboard input. Every screen check and input action is in Activity log.");
+
+            string note = "Skipped after turning off " + mod + " in Skyrim's Creations menu. Load " + alt + ".";
+            string title = "Turn off " + mod + " and skip " + t.SaveName;
+            List<string> files = new List<string>();
+            files.Add(t.SaveFile);
+            List<string> notes = new List<string>();
+            notes.Add(note);
+            FixResult r = FixEngine.DoSkipSaves(_paths, title, t.SaveName, files, notes);
+            if (r == null || (!r.Success && !r.NoChange))
+            {
+                Add("buffy", "The mod is off, but I could not mark the save skipped: " + (r != null ? r.Message : "unknown error") + " Here is what to do by hand:");
+                Add("buffy", ManualGuide.ForTurnOff(t.ModName, t.SaveName, t.AltSaveName));
+                SetTurnOffFailedOptions();
+                _state = "manual_shown";
+                return;
+            }
+            if (r.NoChange) Add("buffy", r.Message);
+            else Add("success", "Done. I marked " + t.SaveName + " as skipped. The save file stays on disk.");
+
+            Add("buffy", "Backup made before the game menu:\n" + backup.BackupFolder);
+            Add("buffy", "What changed:\nBefore: " + mod + " was ON in Skyrim and " + t.SaveName + " was not skipped.\nAfter: " + mod + " is OFF in Skyrim (I turned it off in Creations and confirmed the enabled count went down), and " + t.SaveName + " is marked SKIPPED. Its save file is still on disk.");
+            if (fromAlt && !string.IsNullOrEmpty(t.AltRisk)) Add("buffy", "Remember: " + t.AltRisk + " If other saves now need " + mod + ", click Fix with Buffy on their problems after this.");
+            string next = fromAlt ? (string.IsNullOrEmpty(t.AltNextStep) ? t.NextStep : t.AltNextStep) : t.NextStep;
+            if (!string.IsNullOrEmpty(next)) Add("buffy", "Next step: " + next);
+            Add("system", "Logged " + DateTime.Now.ToString("h:mm:ss tt", CultureInfo.InvariantCulture) + "  |  GAME UI OFF: " + mod + "  |  Backup: " + backup.BackupFolder);
+            _result = Checker.Run(_paths, FixEngine.LoadSkipped());
+            RaiseResultChanged();
+            _state = "done";
+            SetDoneOptions();
+        }
+
+        private void ExecuteManualDone()
+        {
+            BuffyTask t = _task;
+            if (t == null || !IsTurnOffTask())
+            {
+                Add("buffy", "There is nothing to mark skipped here.");
+                _state = "done";
+                SetDoneOptions();
+                return;
+            }
+            bool fromAlt = _turnOffFromAlt;
+            string mod = string.IsNullOrEmpty(t.ModName) ? "the mod" : t.ModName;
+            string alt = string.IsNullOrEmpty(t.AltSaveName) ? "a good save" : t.AltSaveName;
+            Add("buffy", "Okay. I will mark " + t.SaveName + " as skipped. I will not change Plugins.txt or the game menu, because you told me you turned \"" + mod + "\" off by hand.");
+            string title = "Turn off " + mod + " by hand and skip " + t.SaveName;
+            List<string> files = new List<string>();
+            files.Add(t.SaveFile);
+            List<string> notes = new List<string>();
+            notes.Add("Skipped after turning off " + mod + " by hand in Skyrim. Load " + alt + ".");
+            FixResult r = FixEngine.DoSkipSaves(_paths, title, t.SaveName, files, notes);
+            if (r == null || (!r.Success && !r.NoChange))
+            {
+                Add("buffy", "I could not mark the save skipped: " + (r != null ? r.Message : "unknown error") + " Nothing else was changed.");
+                SetTurnOffFailedOptions();
+                _state = "manual_shown";
+                return;
+            }
+            if (r.NoChange) Add("buffy", r.Message);
+            else Add("success", "Done. I marked " + t.SaveName + " as skipped. The save file stays on disk.");
+            Add("buffy", "What changed:\nBefore: " + t.SaveName + " was not skipped.\nAfter: " + t.SaveName + " is marked SKIPPED. I did not edit Plugins.txt or the game menu; you turned \"" + mod + "\" off by hand. Its save file is still on disk.");
+            if (!string.IsNullOrEmpty(r.BackupFolder)) Add("buffy", "Backup folder:\n" + r.BackupFolder);
+            if (fromAlt && !string.IsNullOrEmpty(t.AltRisk)) Add("buffy", "Remember: " + t.AltRisk);
+            string next = fromAlt ? (string.IsNullOrEmpty(t.AltNextStep) ? t.NextStep : t.AltNextStep) : t.NextStep;
+            if (!string.IsNullOrEmpty(next)) Add("buffy", "Next step: " + next);
+            Add("system", "Logged " + DateTime.Now.ToString("h:mm:ss tt", CultureInfo.InvariantCulture) + "  |  " + title + "  |  Backup: " + r.BackupFolder);
+            _result = Checker.Run(_paths, FixEngine.LoadSkipped());
+            RaiseResultChanged();
+            _state = "done";
+            SetDoneOptions();
+        }
+
+        // ------------------------------------------------------------------
+        // Manual steps and harmless Skyrim input test (idle chat)
+        // ------------------------------------------------------------------
+
+        private void ShowManualSteps()
+        {
+            if (_state == "await_ui_test")
+            {
+                Add("buffy", ManualGuide.ForCreationsTest());
+                return;
+            }
+            if (_state == "await_turnoff_method" && _task != null)
+            {
+                Add("buffy", ManualGuide.ForTurnOff(_task.ModName, _task.SaveName, _task.AltSaveName));
+                return;
+            }
+            if (_problem != null)
+            {
+                Add("buffy", ManualGuide.ForProblem(_result, _problem));
+                return;
+            }
+            Add("buffy", "Pick a problem, click Fix with Buffy, and then click Show me the steps.");
+        }
+
+        private void BeginUiTestConfirm()
+        {
+            Add("buffy", "This is a harmless test of computer-use. I will find the Skyrim Special Edition window, bring it to the front, take a screenshot, click CREATIONS, check the Creations screen, then press Escape to close it. I will not turn any mod on or off, and I will not touch a save. Skyrim must be running and showing the main menu.");
+            Add("buffy", "Do you want me to test Skyrim input now?");
+            SetOptions(Opt("test_ui_yes", "Yes, test Skyrim input", true), Opt("steps", "Show me the steps", false), Opt("test_ui_no", "No, not now", false));
+            _state = "await_ui_test";
+        }
+
+        private void ExecuteUiTest()
+        {
+            UiWindowInfo win = GameUi.FindSkyrimWindow();
+            if (win == null)
+            {
+                string why = GameUi.IsSkyrimRunning() ? "Skyrim is running, but I could not find its main window." : "Skyrim is not running.";
+                Add("buffy", "I did not test Skyrim input because " + why + " Nothing was changed. Here is how to check the Creations menu by hand:");
+                Add("buffy", ManualGuide.ForCreationsTest());
+                SetOptions(Opt("test_ui", "Try the Skyrim input test again", true), Opt("close", "Back to results", false));
+                _state = "done";
+                return;
+            }
+            string bringError;
+            if (!GameUi.BringToFront(win, out bringError))
+            {
+                Add("buffy", "I did not test Skyrim input. " + bringError + " Nothing was changed. Here is how to check the Creations menu by hand:");
+                Add("buffy", ManualGuide.ForCreationsTest());
+                SetOptions(Opt("test_ui", "Try the Skyrim input test again", true), Opt("close", "Back to results", false));
+                _state = "done";
+                return;
+            }
+            Add("buffy", "I found the Skyrim window: " + win.Describe() + ". It is in front now.");
+            _uiActive = true;
+            _state = "ui_running";
+            SetOptions();
+            Add("buffy", "Yes. I will test the Skyrim window now, one step at a time. Click Stop at the top or press Ctrl+Alt+X to stop me. I never touch a save and I never press Delete.");
+            RaiseUpdated();
+
+            UiResult res;
+            try
+            {
+                res = GameUi.TestCreationsHarmless(win, delegate(string text)
+                {
+                    Add("buffy", text);
+                    RaiseUpdated();
+                });
+            }
+            catch (Exception ex)
+            {
+                res = new UiResult();
+                res.Success = false;
+                res.Reason = "I hit an unexpected error while testing the Skyrim window: " + ex.Message;
+                FixEngine.LogUiEntry("Harmless test: error", win.Describe(), "(none)", "(not read)", "None", "FAILED: " + ex.Message);
+            }
+            finally
+            {
+                _uiActive = false;
+            }
+
+            if (res.Success)
+            {
+                Add("success", "Done. " + res.Summary);
+                Add("buffy", "Nothing was changed. Every screen check and input action is in Activity log (buffy-log.txt).");
+                Add("system", "Logged " + DateTime.Now.ToString("h:mm:ss tt", CultureInfo.InvariantCulture) + "  |  GAME UI TEST: Creations opened and closed  |  No changes made");
+                SetOptions(Opt("test_ui", "Test Skyrim input again", false), Opt("close", "Back to results", true));
+                _state = "done";
+                return;
+            }
+            if (res.Stopped) Add("buffy", "Stopped. " + res.Reason + " I did not send any more input.");
+            else Add("buffy", "I stopped. " + res.Reason);
+            Add("buffy", "Here are the exact steps to check the Creations menu by hand:");
+            Add("buffy", ManualGuide.ForCreationsTest());
+            SetOptions(Opt("test_ui", "Try the Skyrim input test again", true), Opt("close", "Back to results", false));
+            _state = "done";
+        }
+
         private void ExecuteAlt()
         {
             BuffyTask t = _task;
             if (t == null) { _state = "done"; SetDoneOptions(); return; }
             if (t.Kind == "skip_saves_alt_disable" && t.AltKind == "disable_and_skip")
             {
-                string alt = string.IsNullOrEmpty(t.AltSaveName) ? "a good save" : t.AltSaveName;
-                string note = "Skipped after turning off " + t.ModName + ". Load " + alt + ".";
-                string title = "Turn off " + t.ModName + " and skip " + t.SaveName;
-                FixResult r = FixEngine.DoDisableAndSkip(_paths, _result, t.PluginName, t.ModName, t.SaveFile, note, title);
-                string success = "I turned off " + t.ModName + " in Plugins.txt (its files are still in Data) and marked " + t.SaveName + " as skipped.";
-                string shortChange = "Before: " + t.ModName + " was ON; " + t.SaveName + " was not skipped.\nAfter: " + t.ModName + " is OFF in Plugins.txt (files kept); " + t.SaveName + " is marked SKIPPED. Its save file is still on disk.";
-                string extra = string.IsNullOrEmpty(t.AltRisk) ? "" : "Remember: " + t.AltRisk + " If other saves now need " + t.ModName + ", click Fix with Buffy on their problems after this.";
-                string next = string.IsNullOrEmpty(t.AltNextStep) ? t.NextStep : t.AltNextStep;
-                FinishFix(r, success, next, shortChange, extra);
+                ExecuteTurnOffFile(true);
                 return;
             }
             if (t.Kind == "disable_and_skip" && t.AltKind == "skip_only")
@@ -649,6 +1044,15 @@ namespace SkyrimModCheck
             {
                 Add("buffy", r.Message);
                 if (!string.IsNullOrEmpty(r.BackupFolder)) Add("buffy", "Backup folder:\n" + r.BackupFolder);
+                bool locked = r.Message != null && r.Message.IndexOf("locked", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (locked)
+                {
+                    Add("buffy", "Skyrim has Plugins.txt open, so I cannot edit it for this fix. I did not change anything. I can only explain this one with steps:");
+                    Add("buffy", ManualGuide.ForProblem(_result, _problem));
+                    _state = "done";
+                    SetDoneOptions();
+                    return;
+                }
                 bool blocked = r.Message != null && r.Message.IndexOf("Skyrim is open") >= 0;
                 if (blocked)
                 {
@@ -690,6 +1094,27 @@ namespace SkyrimModCheck
             Add("user", text);
             string clean = CleanText(text);
 
+            if (_uiActive || _state == "ui_running")
+            {
+                Add("buffy", "I am using the Skyrim window right now. Click Stop at the top or press Ctrl+Alt+X first.");
+                return;
+            }
+            if (_state == "await_ui_test")
+            {
+                if (IsYes(clean)) { ExecuteChoice("test_ui_yes"); return; }
+                if (IsNo(clean)) { ExecuteChoice("test_ui_no"); return; }
+                if (IsStepsWord(clean)) { ShowManualSteps(); return; }
+                Add("buffy", "I am asking about the harmless Skyrim input test. Please click Yes, test Skyrim input or No, not now, or type yes, steps, or no.");
+                return;
+            }
+            if (_state == "await_turnoff_method")
+            {
+                if (IsYes(clean)) { ExecuteChoice("ui_turnoff"); return; }
+                if (IsNo(clean)) { ExecuteChoice("no"); return; }
+                if (IsStepsWord(clean)) { ShowManualSteps(); return; }
+                Add("buffy", "I am asking how to turn off the mod. Please click Yes, use the Skyrim menu, or type yes, steps, or no.");
+                return;
+            }
             if (_state == "await_undo")
             {
                 if (IsYes(clean)) { ExecuteChoice("undo_yes"); return; }
@@ -708,6 +1133,7 @@ namespace SkyrimModCheck
             {
                 if (IsYes(clean)) { ExecuteChoice("primary"); return; }
                 if (IsNo(clean)) { ExecuteChoice("no"); return; }
+                if (IsStepsWord(clean)) { ShowManualSteps(); return; }
                 if ((clean == "skip" || clean.StartsWith("skip ")) && FindOption("alt") != null) { ExecuteChoice("alt"); return; }
                 if (IsUndoWord(clean)) { Add("buffy", "I am waiting for your yes or no on this fix. Click No, not now first if you want to undo an older fix."); return; }
                 Add("buffy", "I did not understand that. Please click one of the buttons below, or type yes or no.");
@@ -727,6 +1153,16 @@ namespace SkyrimModCheck
             if (IsYes(clean) || IsNo(clean))
             {
                 Add("buffy", "I am not waiting for a yes or no right now. Click Fix with Buffy on a problem, or type undo or backup.");
+                return;
+            }
+            if (clean == "test" || clean == "test input" || clean == "test skyrim" || clean == "test skyrim input" || clean == "test ui")
+            {
+                BeginUiTestConfirm();
+                return;
+            }
+            if (IsStepsWord(clean))
+            {
+                Add("buffy", "Open a problem and click Fix with Buffy to see its steps.");
                 return;
             }
             Add("buffy", "I did not understand that. Click Fix with Buffy on a problem, or type undo or backup.");
@@ -764,6 +1200,11 @@ namespace SkyrimModCheck
         private static bool IsBackupWord(string clean)
         {
             return clean == "backup" || clean == "back up" || clean.StartsWith("backup ") || clean.StartsWith("back up ") || clean == "make a backup" || clean == "create a backup" || clean == "make backup";
+        }
+
+        private static bool IsStepsWord(string clean)
+        {
+            return clean == "steps" || clean == "step" || clean == "show steps" || clean == "show me the steps" || clean == "show me steps" || clean == "manual" || clean == "manual steps" || clean == "show manual steps" || clean == "help";
         }
     }
 }

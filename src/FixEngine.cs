@@ -208,6 +208,7 @@ namespace SkyrimModCheck
         public static string LogFileOverride;
         public static string StateFileOverride;
         public static string ActionsDirOverride;
+        public static string UiScreensDirOverride;
 
         public static string DefaultRoot
         {
@@ -238,6 +239,11 @@ namespace SkyrimModCheck
             get { return !string.IsNullOrEmpty(ActionsDirOverride) ? ActionsDirOverride : Path.Combine(DefaultRoot, "actions"); }
         }
 
+        public static string UiScreensDir
+        {
+            get { return !string.IsNullOrEmpty(UiScreensDirOverride) ? UiScreensDirOverride : Path.Combine(DefaultRoot, "screens"); }
+        }
+
         public static void ConfigureOverrides(string backupRoot, string logFile, string stateFile, string actionsDir)
         {
             if (!string.IsNullOrEmpty(backupRoot)) BackupRootOverride = Path.GetFullPath(backupRoot);
@@ -252,6 +258,7 @@ namespace SkyrimModCheck
             LogFileOverride = null;
             StateFileOverride = null;
             ActionsDirOverride = null;
+            UiScreensDirOverride = null;
         }
 
         // ------------------------------------------------------------------
@@ -347,6 +354,43 @@ namespace SkyrimModCheck
             if (IsLiveInstall(paths) && IsSkyrimRunning())
             {
                 return "Skyrim is open. Close Skyrim first, then ask me again. Nothing has been changed.";
+            }
+            return null;
+        }
+
+        /// <summary>True when another program holds the file so it cannot be opened for writing.</summary>
+        public static bool IsFileLockedForWrite(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+            try
+            {
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    return false;
+                }
+            }
+            catch (IOException)
+            {
+                return true;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return true;
+            }
+        }
+
+        public static bool IsPluginsLocked(AppPaths paths)
+        {
+            if (paths == null) return false;
+            return IsFileLockedForWrite(paths.PluginsTxt);
+        }
+
+        /// <summary>Plugins.txt edits are allowed while Skyrim runs only if Plugins.txt itself is not locked.</summary>
+        private static string GuardPluginsEdit(AppPaths paths)
+        {
+            if (IsPluginsLocked(paths))
+            {
+                return "Plugins.txt is locked for writing, probably by Skyrim. Nothing has been changed.";
             }
             return null;
         }
@@ -603,6 +647,30 @@ namespace SkyrimModCheck
             AppendLogEntry(rec.Timestamp, "FIX", rec.Title, rec.BackupFolder, changed, rec.Before, rec.After, undoLine);
         }
 
+        /// <summary>Writes one game-input or screen-check entry to the same buffy-log.txt.</summary>
+        public static void LogUiEntry(string title, string windowDesc, string screenPath, string screenText, string action, string result)
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(LogPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                StringBuilder sb = new StringBuilder();
+                sb.AppendLine("============================================================");
+                sb.AppendLine(DateTime.Now.ToString("yyyy-MM-dd h:mm:ss tt", CultureInfo.InvariantCulture) + "  |  GAME UI: " + title);
+                sb.AppendLine("Window: " + (windowDesc ?? ""));
+                sb.AppendLine("Screenshot: " + (screenPath ?? ""));
+                sb.AppendLine("Screen: " + (screenText ?? ""));
+                sb.AppendLine("Action: " + (action ?? ""));
+                sb.AppendLine("Result: " + (result ?? ""));
+                sb.AppendLine("Files: No game file was changed by this computer-use action.");
+                sb.AppendLine();
+                File.AppendAllText(LogPath, sb.ToString(), new UTF8Encoding(false));
+            }
+            catch
+            {
+            }
+        }
+
         // ------------------------------------------------------------------
         // Plugins.txt editing
         // ------------------------------------------------------------------
@@ -726,7 +794,7 @@ namespace SkyrimModCheck
         {
             FixResult res = new FixResult();
             if (anchor == null) { res.Message = "I could not find the good save to match."; return res; }
-            string guard = GuardGameChange(paths);
+            string guard = GuardPluginsEdit(paths);
             if (guard != null) { res.Message = guard; return res; }
             if (string.IsNullOrEmpty(paths.PluginsTxt) || !File.Exists(paths.PluginsTxt)) { res.Message = "Plugins.txt was not found."; return res; }
 
@@ -871,7 +939,7 @@ namespace SkyrimModCheck
         {
             FixResult res = new FixResult();
             if (string.IsNullOrEmpty(paths.PluginsTxt) || !File.Exists(paths.PluginsTxt)) { res.Message = "Plugins.txt was not found."; return res; }
-            string guard = GuardGameChange(paths);
+            string guard = GuardPluginsEdit(paths);
             if (guard != null) { res.Message = guard; return res; }
 
             PluginsFileData pf = ReadPluginsFile(paths.PluginsTxt);
@@ -1100,7 +1168,7 @@ namespace SkyrimModCheck
             FixResult res = new FixResult();
             if (pluginNames == null || pluginNames.Count == 0) { res.Message = "There is no plugin to turn on."; return res; }
             if (string.IsNullOrEmpty(paths.PluginsTxt) || !File.Exists(paths.PluginsTxt)) { res.Message = "Plugins.txt was not found."; return res; }
-            string guard = GuardGameChange(paths);
+            string guard = GuardPluginsEdit(paths);
             if (guard != null) { res.Message = guard; return res; }
 
             PluginsFileData pf = ReadPluginsFile(paths.PluginsTxt);
@@ -1197,7 +1265,7 @@ namespace SkyrimModCheck
         {
             FixResult res = new FixResult();
             if (string.IsNullOrEmpty(paths.PluginsTxt) || !File.Exists(paths.PluginsTxt)) { res.Message = "Plugins.txt was not found."; return res; }
-            string guard = GuardGameChange(paths);
+            string guard = GuardPluginsEdit(paths);
             if (guard != null) { res.Message = guard; return res; }
 
             PluginsFileData pf = ReadPluginsFile(paths.PluginsTxt);
@@ -1516,8 +1584,16 @@ namespace SkyrimModCheck
                 res.Message = "There is no fix to undo.";
                 return res;
             }
-            string guard = GuardGameChange(paths);
-            if (guard != null) { res.Message = guard; return res; }
+            if (rec.RestoreFiles.Count > 0)
+            {
+                string gameGuard = GuardGameChange(paths);
+                if (gameGuard != null) { res.Message = gameGuard; return res; }
+            }
+            if (rec.PluginsChanged)
+            {
+                string lockGuard = GuardPluginsEdit(paths);
+                if (lockGuard != null) { res.Message = lockGuard; return res; }
+            }
 
             // Check all backup pieces first. If anything is missing, change nothing.
             if (rec.PluginsChanged)

@@ -25,6 +25,7 @@ namespace SkyrimModCheck
             string logFile = null;
             string skippedFile = null;
             string actionsDir = null;
+            string uiScreensDir = null;
             string chatAnswer = null;
             string chatActions = null;
             string chatType = null;
@@ -50,6 +51,7 @@ namespace SkyrimModCheck
                 else if (a == "--log-file" && i + 1 < args.Length) { logFile = args[++i]; }
                 else if (a == "--skipped-file" && i + 1 < args.Length) { skippedFile = args[++i]; }
                 else if (a == "--actions-dir" && i + 1 < args.Length) { actionsDir = args[++i]; }
+                else if (a == "--ui-screens-dir" && i + 1 < args.Length) { uiScreensDir = args[++i]; }
                 else if (a == "--problem" && i + 1 < args.Length) { int.TryParse(args[++i], out problemNumber); }
                 else if (a == "--chat-answer" && i + 1 < args.Length) { chatAnswer = args[++i]; }
                 else if (a == "--chat-actions" && i + 1 < args.Length) { chatActions = args[++i]; }
@@ -61,6 +63,7 @@ namespace SkyrimModCheck
             }
 
             FixEngine.ConfigureOverrides(backupDir, logFile, skippedFile, actionsDir);
+            if (!string.IsNullOrEmpty(uiScreensDir)) FixEngine.UiScreensDirOverride = Path.GetFullPath(uiScreensDir);
 
             AppPaths paths = PathFinder.Load(!ignoreSettings);
             if (!string.IsNullOrEmpty(gameOverride)) paths.GameFolder = PathFinder.NormalizeGameFolder(gameOverride);

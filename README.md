@@ -42,6 +42,7 @@ Buffy uses short, plain sentences. She explains that exact problem, lists her fi
 
 Every fix below happens only after your **yes** and only after a backup is made:
 
+- **Turn off Ghostshelf Keep inside Skyrim (computer-use).** When `Plugins.txt` is locked for writing (Skyrim updates it), Buffy can do the same fix with the real Skyrim Creations menu: open **Creations**, open **Load Order Archive**, point at **Ghostshelf Keep**, press **Enter** once, and confirm that the enabled count went down. If `Plugins.txt` is not locked, the file fix is still tried first, even when Skyrim is running.
 - **Back up now.** Copies your whole `Saves` folder and `Plugins.txt` into a new timestamped backup folder. Buffy says where the folder went and writes a log entry. Nothing in your game is changed.
 - **Fix plugin order.** Reorders the plugins in `Plugins.txt` so they match the newest good save (normal plugins and light plugins). It does not turn any mod on or off and does not change saves. This removes the "different Creations Load Order" prompt.
 - **Handle a likely bad save.** By default Buffy marks that save as **SKIPPED** and tells you which good save to load instead (for example, Save 16). The save file stays on disk. If other saves still use the mod that caused the problem, Buffy keeps that mod on so your good saves keep working. Buffy also offers an optional extra choice to turn that mod off in `Plugins.txt` (its files stay in `Data`). The risk is stated: the house and stored items are lost from the game, the bad autosave will not load, and other saves may show a missing content prompt. If no other save needs the mod, turning it off is the main choice and skipping only is the alternate.
@@ -61,6 +62,54 @@ Some problems need a person:
 
 For those, Buffy explains the problem and the safe written fix, and says plainly that she cannot do it automatically. Nothing is changed.
 
+### Computer-use in the Buffy chat
+
+Buffy has a real input mode, behind one clear **yes**. It uses only what Windows already has: `SendInput` for mouse and keyboard, a screenshot of the Skyrim window, and the built-in Windows OCR (`Windows.Media.Ocr`, called through an embedded PowerShell 5.1 helper). There is no new download, no account, and nothing goes on the internet.
+
+**What Buffy can click through now**
+
+- **Harmless Skyrim input test.** With no problem selected, the idle Buffy chat has a **Test Skyrim input** button. After one yes, Buffy finds the Skyrim Special Edition window, brings it to the front, takes a screenshot, reads the screen, clicks **CREATIONS** with real mouse input, checks that the Creations screen opened (the **FEATURED** list is visible), presses **Escape**, and checks that the main menu is back. It changes no mod and touches no save.
+- **Turn off Ghostshelf Keep in Load Order Archive.** This is the same result as the file fix. Buffy works one step at a time and says each step in the chat before it happens:
+  1. Check that Skyrim is on the main menu (OCR looks for **CONTINUE**, **NEW**, **LOAD**, **CREATIONS**).
+  2. Click **CREATIONS** and check the Creations screen.
+  3. Press **T** and check **LOAD ORDER ARCHIVE**.
+  4. Scroll the list and look for **Ghostshelf Keep**.
+  5. Move the pointer over the row without clicking, then check that the right panel shows **Ghostshelf Keep** and the bottom bar shows **DISABLE**.
+  6. Press **Enter** once, then check that **Creations Enabled** went down (for example 27 of 27 to 26 of 27) and the row is still listed.
+  7. Press **Escape** to close Load Order Archive and check the Creations screen.
+  8. Press **Escape** to close Creations and check the main menu.
+
+  A click on a mod row in Load Order Archive turns that mod on or off at once, so Buffy never clicks a row here. She only moves the pointer over the row, checks the right panel and the **DISABLE** hint, then presses **Enter** once. The **T** key is never sent inside Load Order Archive because there **T = DELETE**. **Delete** is blocked for every game input.
+
+![Harmless Skyrim input test clicked CREATIONS and checked the real Creations screen](screenshots/uitest-creations.png)
+
+![Buffy chat after the real harmless input test passed](screenshots/chat-uitest.png)
+
+**Manual steps are always the fallback**
+
+Every problem has numbered steps in plain short sentences with the exact menu and button names. You can click **Show me the steps** (or type `steps`) at any time. Before the real input mode, Buffy first explains why it stopped and what she saw on screen, then shows the steps to finish by hand. This happens if Skyrim is not running, the window is not found, the screen is not what Buffy expects, Skyrim is not the front window, or the screen text does not match.
+
+Manual steps for Load Order Archive tell you to move the pointer over the mod name, wait for the right panel to show its name, check that the bottom bar shows **DISABLE**, and press **Enter** once. They also say: do not click the row, do not press T in Load Order Archive, and never choose Delete.
+
+![Buffy asks one yes before using the Skyrim menu](screenshots/chat-turnoff-choice.png)
+
+![Buffy stopped on an unexpected screen, said what it saw, and showed the exact steps](screenshots/chat-turnoff-steps.png)
+
+**How abort works**
+
+While Buffy is using the Skyrim window, the chat header shows a red **Stop (Ctrl+Alt+X)** button. Click **Stop**, or hold **Ctrl+Alt+X** at any time. Buffy checks the Stop flag and the hotkey during every pause, during mouse movement, and while OCR is running. She stops before the next input, reports in the chat and in the log whether the input was sent, and shows the exact manual steps. The **Back**, **Back up now**, **Activity log**, and input buttons are disabled while real input is running, so two fixes cannot run at the same time.
+
+![Abort with Ctrl+Alt+X stopped the harmless test before the click and showed the manual steps](screenshots/chat-uitest-stop.png)
+
+**Safety rules in the real input mode**
+
+- A screenshot is taken and checked before every click or key press; the expected text or button must be present. If the screen does not match, Buffy stops and says what she sees. She never clicks on a guess.
+- The Skyrim window must be the front window before any input. If focus moves away, Buffy stops without sending input.
+- Buffy never opens, overwrites, or deletes a save. She never touches a save slot unless you named it. Save files are only marked skipped in her own skipped-saves list, never changed.
+- Keyboard input is limited to **Escape**, **Enter**, **T** (only on the verified Creations screen, to open Load Order Archive), **Up**, and **Down**. **Delete** is always blocked.
+- Only the two Skyrim fixes above use mouse and keyboard. Missing base game or Creation files, a master that is not installed, missing or broken plugin files, partial or broken mod files, an unreadable `ContentCatalog.txt`, file cleanup, re-enabling plugins, and load-order reordering still only get exact manual steps. Every problem always has that manual path.
+- Every game input action is written to the same `buffy-log.txt` with timestamp, window, screenshot path, screen text, the action (for example **Click CREATIONS at (1785,862) with SendInput**), and the result. Before-input screenshots and after-action screenshots are kept under `%LOCALAPPDATA%\SkyrimModCheck\screens\`.
+
 ### What the chat did on the real test case
 
 The real install was tested on a **sandbox copy**, never on the live saves. The copy held the real 32 `.ess` saves (plus `steam_autocloud.vdf` and the zero-byte `.tmp`), the real `Plugins.txt`, the real installed plugins, a trimmed `ContentCatalog.txt` with the same six partial entries and four leftover `.bsa` names, and small stand-in `.bsa` files with valid headers. This reproduced the same five problems as the live install.
@@ -77,6 +126,53 @@ The final check on the copy said **PASS - Everything looks fine**. All 32 `.ess`
 
 ![Buffy chat after the fix, showing the backup path, what changed, and the next step](screenshots/chat-fix-done.png)
 
+### What computer-use did on the real PC
+
+Tested with Skyrim Special Edition running on the real PC at 1920x1080 (main menu to Creations and back), using a sandbox copy for state files so no real save or plugin file could change.
+
+**Harmless test passed.** Buffy found the window **Skyrim Special Edition (pid 15572) at (0,0) 1920x1080**, read the main menu with OCR (`CONTINUE | NEW | LOAD | CREATIONS | CREDITS | QUIT`), clicked **CREATIONS** at **(1785,862)** with `SendInput`, read the Creations screen (`FEATURED`, `VERIFIED CREATORS`, `PURCHASE CREDITS`), pressed **Escape**, moved the cursor to the top-left corner, and confirmed the main menu again. This is the log from that run:
+
+```text
+2026-12-24 8:22:25 PM  |  GAME UI: Harmless test: main menu
+Window: Skyrim Special Edition (pid 15572) at (0,0) 1920x1080
+Action: None (screen check only)
+Result: OK. Skyrim main menu found (CONTINUE, NEW, LOAD, CREATIONS).
+
+2026-12-24 8:22:26 PM  |  GAME UI: Harmless test: click Creations
+Action: None (screen check only)
+Result: OK. Main menu and CREATIONS button confirmed before clicking.
+
+2026-12-24 8:22:42 PM  |  GAME UI: Harmless test: click Creations
+Screen: CREATIONS | CELEBRATORY BUNDLE | By: Bethesda Game Studios | FEATURED | SHALIDOR'S SANCTUM | VERIFIED CREATORS | CATEGORY LIST | LEGACY OF ORSINIUM | LOAD ORDER | BELOW THE DARK: BLACKREACH EXPANDED | OPTIONS | A FROZEN HUNT | SIGIL OF THE FALLEN | PURCHASE CREDITS | BACK
+Action: Click CREATIONS at (1785,862) with SendInput  [screen before input: ...\20261224-202226-398_test-2-before-click.png]
+Result: OK. The Creations screen opened (FEATURED list is visible).
+
+2026-12-24 8:22:44 PM  |  GAME UI: Harmless test: close Creations
+Result: OK. Creations screen confirmed before pressing Escape.
+
+2026-12-24 8:22:46 PM  |  GAME UI: Harmless test: close Creations
+Action: Press Escape, then move game cursor to top-left corner with SendInput (no click)  [screen before input: ...\20261224-202243-394_test-3-before-escape.png]
+Result: OK. The main menu is back. I opened Creations and closed it again without changing anything.
+
+2026-12-24 8:22:46 PM  |  GAME UI: Harmless test: finished
+Result: PASS. Window detection, screenshot reading, one mouse click, and Escape worked. No game setting or save was changed.
+```
+
+**Abort tested on the real game.** While the harmless test was on Step 2, **Ctrl+Alt+X** was held. Buffy stopped before sending the click. The log said `Click CREATIONS at (1785,862) — FAILED: You stopped me with the Ctrl+Alt+X hotkey.` The chat said **I did not click CREATIONS** and showed the manual steps (see the screenshot above). The **Stop** button sets the same flag.
+
+**Wrong-screen guard tested on the real game.** With the Creations screen open instead of the main menu, the turn-off flow stopped at **Step 1 of 8**. It wrote `FAILED: I expected the Skyrim main menu. I saw: ... FEATURED ...`, did not press T or Enter, and showed the numbered manual steps in the chat.
+
+**File first, then lock fallback, tested on a sandbox copy.**
+
+- With Skyrim running and `Plugins.txt` not locked, choosing the turn-off fix edited only the sandbox `Plugins.txt` (removed `*enemymodsghostshelfkeep.esp`) and marked the sandbox autosave skipped. The log had only the `FIX:` entry, no game UI input.
+- With the sandbox `Plugins.txt` opened by a read-only lock holder, the file edit was refused and Buffy asked one clear yes before using the Skyrim menu. When the game was not on the main menu, the flow stopped safely and the chat offered **I did it by hand: mark the save skipped**. That choice marked the sandbox save skipped without changing `Plugins.txt`.
+
+**Load Order Archive checked live, read-only.** The real Load Order Archive was opened and read with OCR. The **T** key opened the archive; scrolling with the mouse wheel reached **GHOSTSHELF KEEP (FAMILY PLAYER** with **27 of 27 Creations Enabled** on screen. Moving the pointer over that row (no click) showed **GHOSTSHELF KEEP** in the right panel and **DISABLE** in the bottom bar. **Enter** was not pressed on Ghostshelf Keep in the live game, so the live mod list was not changed by Buffy. During this manual inspection one test click temporarily toggled a different mod; it was turned back on at once, the game showed **27 of 27 Creations Enabled** again, and the live `Plugins.txt` hash stayed identical. The full turn-off flow therefore shares verified window, click, scroll, hover, OCR, and count steps, but its final **Enter** on Ghostshelf Keep was not run against the live install. If any step differs, it stops before pressing Enter and gives the manual steps.
+
+![Real Load Order Archive with Ghostshelf Keep selected by hover; right panel shows the mod and the bottom bar shows DISABLE](screenshots/load-order-archive.png)
+
+**Live install safety.** The live `Plugins.txt` SHA-256 was `7b2d2f18d31d129ef2d3cc7c8468399f6bae3cfa0dbf9e11887bd230b2efc2c1` before and after all testing, with 27 enabled plugins including `*enemymodsghostshelfkeep.esp`. No live save file was opened, moved, or changed.
+
 ### Where backups and the log go
 
 Buffy keeps her own files under `%LOCALAPPDATA%\SkyrimModCheck`:
@@ -91,6 +187,8 @@ Buffy keeps her own files under `%LOCALAPPDATA%\SkyrimModCheck`:
 - **Activity log:** `%LOCALAPPDATA%\SkyrimModCheck\buffy-log.txt`
   - Each entry has a timestamp, what changed, before and after, the backup folder path, and whether an undo is available.
   - Open it with **Activity log** in the Buffy chat header. Click **Save log...** to save a copy anywhere you like.
+- **Screenshots from computer-use:** `%LOCALAPPDATA%\SkyrimModCheck\screens\`
+  - A before-input and after-action screenshot for each game UI step. The matching path is written in `buffy-log.txt`.
 - **Skipped saves list:** `%LOCALAPPDATA%\SkyrimModCheck\skipped-saves.txt`
   - This only records which saves you marked skipped. It never edits or moves a save file.
 - **Undo records:** `%LOCALAPPDATA%\SkyrimModCheck\actions\`
@@ -154,11 +252,14 @@ File changes happen **only through Buffy chat**, after you click **Yes** (or typ
 - Buffy edits `Plugins.txt` only for the fixes listed above. Mod files are kept; a turned-off plugin is only removed from the active list.
 - Buffy deletes only the leftover `.bsa` files or the zero-byte `.tmp` save listed in the problem. She never deletes a `.ess` save file.
 - Buffy never edits `ContentCatalog.txt`.
-- If Skyrim is open on your real install, Buffy will not edit `Plugins.txt` or `Data`. Close Skyrim first, then ask again. Marking a save skipped and making a backup still work.
+- Buffy edits `Plugins.txt` only when Windows lets her open it for writing. If Skyrim is running and `Plugins.txt` is not locked, the file fix is still used first. If `Plugins.txt` is locked, Buffy explains that and offers the Skyrim menu computer-use path or the exact manual steps.
+- Deleting leftover files and restoring deleted files during **Undo last fix** still need Skyrim closed. Marking a save skipped and making a backup still work while Skyrim is open.
+- The game input mode runs only after your **yes** in chat. It sends mouse and keyboard input only to the verified Skyrim window, blocks Delete, never clicks a mod row in Load Order Archive, and never touches a save file.
 - Every action is written to the activity log with before and after details and the backup path. Undo uses that backup.
 
 The other files the app can write are:
 
+- `%LOCALAPPDATA%\SkyrimModCheck\screens\*.png` — screenshots taken by the computer-use mode;
 - `%LOCALAPPDATA%\SkyrimModCheck\settings.ini` — only when you click **Save** in the Folders dialog;
 - the report text file — only when you click **Save report** and choose where to save it;
 - the log copy — only when you click **Save log...** and choose where to save it.
@@ -168,6 +269,7 @@ The other files the app can write are:
 - It reads save headers and plugin lists, not the full game state. It cannot prove that a mod combination will never crash, and it cannot play the save for you.
 - The "likely bad save" choice is a careful guess, not a certainty.
 - Buffy fixes only the problems listed under "What Buffy can fix for real". Other problems get written steps. She does not download or reinstall anything.
+- Computer-use was tested on the main menu, the Creations screen, and Load Order Archive at 1920x1080. It reads the screen with Windows OCR, so an unusual layout, a heavy overlay, or text it cannot read makes it stop and show the manual steps. It does not click on a guess.
 - Undo restores from the backup folder. If you edit `Plugins.txt` after a fix, Buffy will not overwrite your newer edit; she will say the file changed and change nothing.
 - Windows only. It reads and writes only the folders on this PC; nothing is uploaded anywhere.
 
@@ -195,7 +297,7 @@ To test Buffy without touching real saves, point the app at a copied folder and 
 SkyrimModCheck.exe --report report.txt --game D:\sandbox\game --plugins-txt D:\sandbox\Plugins.txt --saves D:\sandbox\Saves --backup-dir D:\sandbox\out\Backups --log-file D:\sandbox\out\log.txt --skipped-file D:\sandbox\out\skipped.txt --actions-dir D:\sandbox\out\actions
 ```
 
-Render flags used for screenshots and sandbox checks: `--render <png>`, `--render-chat <png>`, `--render-log <png>`, `--render-folders <png>`, `--scroll-to overview|plugins|order|saves|modfiles`, `--isolate`, `--show-all-saves`, `--problem <n>`, `--chat-answer <option>`, `--chat-actions a,b`, `--chat-type <text>`, `--buffy`. The overrides `--backup-dir`, `--log-file`, `--skipped-file`, and `--actions-dir` keep all Buffy output away from the default folders.
+Render flags used for screenshots and sandbox checks: `--render <png>`, `--render-chat <png>`, `--render-log <png>`, `--render-folders <png>`, `--scroll-to overview|plugins|order|saves|modfiles`, `--isolate`, `--show-all-saves`, `--problem <n>`, `--chat-answer <option>`, `--chat-actions a,b`, `--chat-type <text>`, `--buffy`. The overrides `--backup-dir`, `--log-file`, `--skipped-file`, `--actions-dir`, and `--ui-screens-dir` keep all Buffy output and computer-use screenshots away from the default folders.
 
 Developer helpers in `tools`: `make-icon.cmd` rebuilds the app icon; `make-fixtures.js` (Node.js) creates small PASS / mismatch / masters test folders.
 
